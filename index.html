@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en" class="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>StickyBoard Studio</title>
+  <meta name="description" content="Freeform visual whiteboard with sticky notes, urgency tags, columns and a file folder on every note." />
+  <meta name="theme-color" content="#ffffff" id="themeColorMeta" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
+  <!-- PWA:START -->
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="StickyBoard" />
+  <!-- PWA:END -->
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body class="h-dvh w-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-200">
+
+  <!-- ==================== TOP CONTROL BAR ==================== -->
+  <header class="safe-top safe-x z-50 flex flex-wrap items-center gap-x-2 gap-y-2 pb-2.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-sm">
+
+    <!-- Brand & Quick Stats -->
+    <div class="order-1 flex items-center gap-2.5 min-w-0">
+      <div class="w-9 h-9 shrink-0 rounded-xl bg-gradient-to-br from-amber-400 via-orange-500 to-rose-500 flex items-center justify-center text-white shadow-md">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+        </svg>
+      </div>
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <h1 class="text-base sm:text-lg font-extrabold tracking-tight leading-none">StickyBoard</h1>
+          <span id="noteCountBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 whitespace-nowrap">0 notes</span>
+        </div>
+        <p class="hidden lg:block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Free X/Y positioning • Stackable • 20-char glance snippets • Folder uploads</p>
+      </div>
+    </div>
+
+    <!-- Tools: own scrollable row on phones, inline on larger screens -->
+    <div id="toolbarRow" class="order-3 sm:order-2 w-full sm:w-auto sm:ml-auto flex flex-nowrap items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
+
+      <button id="addNoteBtn" class="shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>
+        <span>New<span class="hidden min-[430px]:inline"> Note</span></span>
+      </button>
+
+      <button id="addColumnBtn" class="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Add subject column header">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7" /></svg>
+        <span class="hidden min-[430px]:inline">Column</span>
+      </button>
+
+      <button id="toggleAllViewBtn" class="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Switch all notes between 20-char glance and expanded text">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" /></svg>
+        <span id="toggleAllViewLabel" class="hidden min-[430px]:inline">Glance</span>
+      </button>
+
+      <!-- Urgency Filter Pill Bar -->
+      <div class="shrink-0 flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200/70 dark:border-slate-700/70">
+        <button data-filter="all" class="filter-btn px-2.5 py-1 rounded-lg text-xs transition cursor-pointer" title="Show all notes">All</button>
+        <button data-filter="urgent" class="filter-btn px-2 py-1 rounded-lg text-xs transition cursor-pointer" title="Only Urgent">🔴</button>
+        <button data-filter="soon" class="filter-btn px-2 py-1 rounded-lg text-xs transition cursor-pointer" title="Only Soon">🟡</button>
+        <button data-filter="normal" class="filter-btn px-2 py-1 rounded-lg text-xs transition cursor-pointer" title="Only Normal">🟢</button>
+        <button data-filter="info" class="filter-btn px-2 py-1 rounded-lg text-xs transition cursor-pointer" title="Only Info">🔵</button>
+      </div>
+    </div>
+
+    <!-- Theme + Menu (stay on the first row on phones) -->
+    <div class="order-2 sm:order-3 ml-auto sm:ml-0 flex items-center gap-1.5 sm:gap-2">
+      <button id="syncStatusBtn" class="relative p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer" title="Sync is off">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" /></svg>
+        <span id="syncDot" class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-slate-900 bg-slate-300 dark:bg-slate-600"></span>
+      </button>
+      <button id="themeToggleBtn" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-amber-300 transition cursor-pointer" title="Toggle light / dark board">
+        <svg class="w-5 h-5 hidden dark:block" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" /></svg>
+        <svg class="w-5 h-5 block dark:hidden" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" /></svg>
+      </button>
+
+      <div class="relative">
+        <button id="boardMenuBtn" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer" title="Board options">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z" /></svg>
+        </button>
+        <div id="boardMenuDropdown" class="hidden absolute right-0 mt-2 w-60 rounded-2xl bg-white dark:bg-slate-800 shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 z-50">
+          <button id="syncMenuBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">☁️ Sync Across Devices</button>
+          <button id="installAppBtn" class="hidden w-full text-left px-4 py-2.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">📲 Install as App</button>
+          <button id="exportBoardBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">📦 Export Backup (with files)</button>
+          <button id="importBoardBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">📥 Import Backup</button>
+          <button id="clearFiltersBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">🔍 Show All Notes</button>
+          <div class="my-1 border-t border-slate-200 dark:border-slate-700"></div>
+          <button id="clearBoardBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer">🧹 Clear Board (start fresh)</button>
+          <button id="resetDemoBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer">🔄 Reset Sample Board</button>
+          <div class="mt-1 px-4 pt-2 pb-1 border-t border-slate-200 dark:border-slate-700 text-[10px] text-slate-400 dark:text-slate-500" id="appVersionLabel">Saved on this device</div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== SCROLLABLE WHITEBOARD WORKSPACE ==================== -->
+  <main id="boardScroller" class="board-scroller relative flex-1 overflow-auto whiteboard-grid">
+    <div id="whiteboardCanvas" class="relative pb-32">
+
+      <!-- EDITABLE COLUMN HEADERS ROW -->
+      <div id="columnsHeaderRow" class="sticky top-0 z-30 flex items-stretch gap-3 px-4 pt-3 pb-2 bg-gradient-to-b from-slate-50/95 via-slate-50/80 to-transparent dark:from-slate-950/95 dark:via-slate-950/80 dark:to-transparent pointer-events-none"></div>
+
+      <!-- SUBTLE VERTICAL COLUMN GUIDE LANES -->
+      <div id="columnGuideLanes" class="absolute inset-0 top-16 flex gap-3 px-4 pointer-events-none z-0"></div>
+
+      <!-- STICKY NOTES LAYER (Free X/Y & Z-Index Stacking) -->
+      <div id="notesLayer" class="relative w-full z-10"></div>
+    </div>
+  </main>
+
+  <!-- ==================== ZOOM CONTROLS ==================== -->
+  <div id="zoomControls" class="fixed right-3 safe-bottom-float z-40 flex items-center gap-0.5 p-1 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-700 shadow-lg">
+    <button id="zoomOutBtn" class="w-9 h-9 flex items-center justify-center rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer" title="Zoom out">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24"><path stroke-linecap="round" d="M5 12h14" /></svg>
+    </button>
+    <button id="zoomResetBtn" class="h-9 w-14 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer" title="Reset to 100%">100%</button>
+    <button id="zoomInBtn" class="w-9 h-9 flex items-center justify-center rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer" title="Zoom in">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24"><path stroke-linecap="round" d="M12 5v14m7-7H5" /></svg>
+    </button>
+    <div class="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5"></div>
+    <button id="zoomFitBtn" class="w-9 h-9 flex items-center justify-center rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer" title="Fit all notes on screen">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+    </button>
+  </div>
+
+  <!-- ==================== FULL NOTE & FOLDER MODAL EDITOR ==================== -->
+  <div id="noteModal" class="hidden fixed inset-0 z-50 flex items-stretch sm:items-center justify-center sm:p-6 bg-slate-950/60 backdrop-blur-xs">
+    <div class="w-full sm:max-w-2xl h-full sm:h-auto sm:max-h-[90vh] flex flex-col sm:rounded-3xl bg-white dark:bg-slate-900 sm:border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden">
+
+      <div class="modal-safe-top flex items-center justify-between px-5 pb-3.5 border-b border-slate-200 dark:border-slate-800">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span id="modalUrgencyBadge" class="px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider">🟢 Normal</span>
+          <span class="text-xs font-mono text-slate-400 dark:text-slate-500 truncate" id="modalCoordsLabel">X: 0, Y: 0</span>
+        </div>
+        <button id="closeModalBtn" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition cursor-pointer" title="Close (Esc)">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-5 space-y-4 select-text">
+        <div>
+          <label for="modalTitleInput" class="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Note Subject / Title</label>
+          <input id="modalTitleInput" type="text" placeholder="Enter note title..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <span class="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">Urgency Indicator</span>
+            <div id="modalUrgencyPicker" class="grid grid-cols-2 gap-1.5">
+              <button type="button" data-urgency="urgent" class="urgency-opt">🔴 Urgent</button>
+              <button type="button" data-urgency="soon" class="urgency-opt">🟡 Soon</button>
+              <button type="button" data-urgency="normal" class="urgency-opt">🟢 Normal</button>
+              <button type="button" data-urgency="info" class="urgency-opt">🔵 Info</button>
+            </div>
+          </div>
+          <div>
+            <span class="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">Sticky Note Color</span>
+            <div id="modalColorPicker" class="flex flex-wrap items-center gap-2 pt-1"></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between gap-2 mb-1">
+            <label for="modalBodyInput" class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Full Note Content</label>
+            <span id="modalSnippetPreview" class="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 truncate">20-char glance: "..."</span>
+          </div>
+          <textarea id="modalBodyInput" rows="7" placeholder="Write as much detail as you need here... In Glance mode the board shows the first 20 characters." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+        </div>
+
+        <div class="rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div class="flex items-center gap-2">
+              <span class="text-lg">📁</span>
+              <div>
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">Note Folder & Attachments</h3>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400">Documents, photos or any file, saved with this note</p>
+              </div>
+            </div>
+            <label class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer transition shadow-xs">
+              <span>+ Upload Files</span>
+              <input id="modalFileInput" type="file" multiple class="hidden" />
+            </label>
+          </div>
+          <div id="modalAttachmentsList" class="space-y-2 max-h-64 overflow-y-auto"></div>
+        </div>
+      </div>
+
+      <div class="modal-safe-bottom flex items-center justify-between gap-2 px-5 pt-3.5 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-800">
+        <button id="modalDeleteNoteBtn" class="px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-100 dark:text-rose-400 dark:hover:bg-rose-950/50 transition cursor-pointer">🗑 Delete<span class="hidden sm:inline"> Note</span></button>
+        <div class="flex items-center gap-2">
+          <button id="modalBringFrontBtn" class="px-3 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-xs font-semibold transition cursor-pointer">⬆️ <span class="hidden sm:inline">Bring to </span>Front</button>
+          <button id="modalSaveBtn" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer">Save & Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== SYNC SETUP ==================== -->
+  <div id="syncModal" class="hidden fixed inset-0 z-[60] flex items-stretch sm:items-center justify-center sm:p-6 bg-slate-950/60 backdrop-blur-xs">
+    <div class="w-full sm:max-w-lg h-full sm:h-auto sm:max-h-[90vh] flex flex-col sm:rounded-3xl bg-white dark:bg-slate-900 sm:border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden">
+      <div class="modal-safe-top flex items-center justify-between px-5 pb-3.5 border-b border-slate-200 dark:border-slate-800">
+        <h2 class="text-base font-extrabold">☁️ Sync Across Devices</h2>
+        <button id="closeSyncModalBtn" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition cursor-pointer" title="Close">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <div class="modal-safe-bottom flex-1 overflow-y-auto px-5 pt-5 space-y-4 text-sm select-text">
+
+        <!-- Connected -->
+        <div id="syncConnectedPanel" class="hidden space-y-4">
+          <div class="rounded-2xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 p-4">
+            <div class="font-extrabold text-emerald-800 dark:text-emerald-200">Connected</div>
+            <div id="syncConnectedDetail" class="mt-1 text-xs font-mono text-emerald-900/80 dark:text-emerald-100/80 break-all"></div>
+            <div id="syncStatusText" class="mt-2 text-xs font-semibold text-slate-700 dark:text-slate-200"></div>
+          </div>
+          <p class="text-xs leading-relaxed text-slate-500 dark:text-slate-400">Notes and files sync a few seconds after each change, every 30 seconds while the app is open, and whenever you come back to it. Each device keeps its own copy, so it still works with no signal.</p>
+          <div class="flex flex-wrap gap-2">
+            <button id="syncNowBtn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer">Sync now</button>
+            <button id="syncDisconnectBtn" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-rose-600 dark:text-rose-400 cursor-pointer">Turn off on this device</button>
+          </div>
+        </div>
+
+        <!-- Setup -->
+        <div id="syncSetupPanel" class="space-y-4">
+          <p class="leading-relaxed">Keep the same notes and files on your iPhone, Chrome and any other device. Everything is stored in <b>your own private GitHub repository</b>, so only you can see it.</p>
+
+          <div class="rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-4">
+            <div class="font-extrabold">Step 1 · Make an access code for this device</div>
+            <ol class="list-decimal pl-5 mt-2 space-y-1.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+              <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener" class="font-semibold text-indigo-600 dark:text-indigo-400 underline">GitHub → new fine-grained token</a>.</li>
+              <li><b>Token name:</b> StickyBoard – <span class="sync-device-name">this device</span>. <b>Expiration:</b> your choice (1 year is easy).</li>
+              <li><b>Repository access:</b> Only select repositories → <b>stickyboard-data</b>.</li>
+              <li><b>Permissions → Repository permissions → Contents:</b> Read and write.</li>
+              <li>Tap <b>Generate token</b> and copy it (it starts with <code class="font-mono">github_pat_</code>). GitHub only shows it once.</li>
+            </ol>
+          </div>
+
+          <div class="space-y-3">
+            <div class="font-extrabold">Step 2 · Connect</div>
+            <label class="block">
+              <span class="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Access code</span>
+              <input id="syncTokenInput" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="github_pat_…" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label class="block">
+                <span class="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Notes repository</span>
+                <input id="syncRepoInput" type="text" value="stickyboard-data" autocapitalize="off" autocorrect="off" spellcheck="false" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </label>
+              <label class="block">
+                <span class="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">This device’s name</span>
+                <input id="syncDeviceInput" type="text" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </label>
+            </div>
+            <label id="syncOwnerRow" class="hidden block">
+              <span class="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">GitHub username</span>
+              <input id="syncOwnerInput" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </label>
+            <p id="syncError" class="hidden text-xs font-semibold leading-relaxed text-rose-600 dark:text-rose-400"></p>
+            <button id="syncConnectBtn" class="w-full px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-sm font-bold cursor-pointer">Connect this device</button>
+            <p class="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">The code is saved only on this device and is only ever sent to GitHub. If this is the first device you connect, its board becomes your synced board.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== CONFIRM DIALOG ==================== -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+    <div class="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-5 shadow-2xl">
+      <h3 id="confirmTitle" class="text-base font-extrabold">Are you sure?</h3>
+      <p id="confirmMessage" class="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300"></p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button id="confirmCancelBtn" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer">Cancel</button>
+        <button id="confirmOkBtn" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden inputs -->
+  <input id="quickCardFileInput" type="file" multiple class="hidden" />
+  <input id="importFileInput" type="file" accept=".json,application/json" class="hidden" />
+
+  <!-- Toast (with optional Undo action) -->
+  <div id="toastBanner" class="fixed left-1/2 -translate-x-1/2 safe-bottom-toast z-[80] pointer-events-none opacity-0 transition-opacity duration-200 max-w-[92vw]">
+    <div class="flex items-center gap-3 px-4 py-2 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold shadow-lg">
+      <span id="toastMessage" class="truncate">Saved</span>
+      <button id="toastAction" class="hidden shrink-0 px-2 py-0.5 rounded-full bg-white/15 dark:bg-slate-900/10 text-amber-300 dark:text-indigo-700 font-extrabold cursor-pointer">Undo</button>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
