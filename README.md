@@ -1,4 +1,4 @@
-# StickyBoard Studio v2.1
+# StickyBoard Studio v2.2
 
 Freeform sticky-note whiteboard: free X/Y notes that stack, urgency tags, editable columns, 20-character glance mode, and a file folder on every note.
 One codebase builds three ways: **Chrome extension**, **website**, and **installable phone/desktop app (PWA)**.
@@ -23,7 +23,32 @@ Then open that address on your phone:
 It opens full-screen like a normal app and works offline after the first visit.
 You can also just double-click `index.html` from the unzipped web folder to use it in desktop Chrome without hosting.
 
-## Sync across devices (v2.1)
+## New in v2.2
+- **Quick note bubble (Chrome):** clicking the toolbar icon or pressing Alt+Shift+S opens a small note box over the page you're on.
+  - The title is optional, and you can tick a box to add the page's link.
+  - Ctrl/⌘+Enter saves it to your Inbox column as a compact note tagged NEW.
+  - The toolbar badge counts notes you haven't reviewed. A note counts as reviewed once you open it or move it.
+- **Auto titles:** new notes start in the text box. The title fills itself in from the first ~5 words. Type a title to override it; clear it to go back to automatic.
+- **Formatting:**
+  - **bold** (Ctrl/⌘+B), *italic* (Ctrl/⌘+I) and • lists that continue when you press Enter.
+  - Tab / Shift+Tab indent and outdent. The toolbar has the same buttons, for the phone.
+  - Links in notes are clickable.
+- **Search:** the box in the toolbar searches titles, note text and file names.
+- **Boards:** use the board picker and **+ Board** to keep separate boards. Rename or delete them from the ⋮ menu. Every board syncs.
+- **Note menu:** the ✏️ button on a note opens Edit, **Stickers** (emoji stuck to the note) and **Connect with a string**. Connecting draws an arrow from that note to the next one you tap; tap a string to cut it.
+- **Tidy:** the ≡ button on a column stacks its notes neatly, most urgent first. Undo is available.
+- **Trash:**
+  - Drag a note onto the 🗑 can (bottom-left) to delete it, or use Trash in the editor or note menu.
+  - Trashed notes stay for 30 days and can be restored, then they're deleted automatically everywhere. Clear Board now sends notes to Trash too.
+  - With sync on, a copy also sits in your repo's `trash/` folder until then.
+- **Markdown download:** ⋮ → Download Notes as Markdown. You get a `.md` file, or a `.zip` that also contains the attached files.
+- **Safety copies:** each time the app updates, it first saves a Markdown + data copy of all your notes.
+  - On desktop it downloads automatically; on iPhone you tap **Save copy**.
+  - Copies are kept on the device and in your repo's `snapshots/` folder.
+  - ⋮ → Safety Copies lets you download or restore any of them.
+- **Several tabs:** if the board is open in more than one tab or window, they stay in step.
+
+## Sync across devices
 Notes and files stay the same on every device through **your own private GitHub repo** (`stickyboard-data`):
 1. Tap the ☁️ button (top right) → follow **Step 1** to make an access code for that device (fine-grained token, only `stickyboard-data`, Contents: Read and write).
 2. Paste it and tap **Connect this device**. The first device you connect uploads its board; later devices load the synced board (or ask whether to combine if they already have their own notes).
@@ -64,6 +89,7 @@ npm install            # tailwindcss@3 + local font packages
 python3 tools/test_web.py        # 33 end-to-end checks (desktop, phone touch, offline, import/export, migration)
 python3 tools/test_extension.py  # 9 checks loading the unpacked extension
 python3 tools/test_sync.py       # 24 two-device sync checks against tools/mock_github.py
+python3 tools/test_v22.py        # 42 checks for the v2.2 features (incl. multi-board sync)
 ```
 Layout:
 - `src/`: the app itself (index.html, app.js, input.css, fonts, icons).

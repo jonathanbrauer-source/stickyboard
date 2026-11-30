@@ -34,12 +34,15 @@
           <h1 class="text-base sm:text-lg font-extrabold tracking-tight leading-none">StickyBoard</h1>
           <span id="noteCountBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 whitespace-nowrap">0 notes</span>
         </div>
-        <p class="hidden lg:block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Free X/Y positioning • Stackable • 20-char glance snippets • Folder uploads</p>
+        <p class="hidden 2xl:block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Free X/Y positioning • Stackable • 20-char glance snippets • Folder uploads</p>
       </div>
     </div>
 
     <!-- Tools: own scrollable row on phones, inline on larger screens -->
     <div id="toolbarRow" class="order-3 sm:order-2 w-full sm:w-auto sm:ml-auto flex flex-nowrap items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
+
+      <select id="boardSelector" title="Switch board" aria-label="Board" class="shrink-0 max-w-[10rem] pl-2.5 pr-7 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-bold border-0 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"></select>
+      <button id="addBoardBtn" class="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Make a new, empty board">+ Board</button>
 
       <button id="addNoteBtn" class="shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>
@@ -48,12 +51,12 @@
 
       <button id="addColumnBtn" class="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Add subject column header">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7" /></svg>
-        <span class="hidden min-[430px]:inline">Column</span>
+        <span class="hidden xl:inline">Column</span>
       </button>
 
       <button id="toggleAllViewBtn" class="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Switch all notes between 20-char glance and expanded text">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" /></svg>
-        <span id="toggleAllViewLabel" class="hidden min-[430px]:inline">Glance</span>
+        <span id="toggleAllViewLabel" class="hidden xl:inline">Glance</span>
       </button>
 
       <!-- Urgency Filter Pill Bar -->
@@ -64,6 +67,11 @@
         <button data-filter="normal" class="filter-btn px-2 py-1 rounded-lg text-xs transition cursor-pointer" title="Only Normal">🟢</button>
         <button data-filter="info" class="filter-btn px-2 py-1 rounded-lg text-xs transition cursor-pointer" title="Only Info">🔵</button>
       </div>
+
+      <label class="shrink-0 relative flex items-center">
+        <svg class="absolute left-2.5 w-4 h-4 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
+        <input id="searchNotesInput" type="search" placeholder="Search notes" autocomplete="off" aria-label="Search notes" class="w-36 focus:w-52 transition-all pl-8 pr-2 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs sm:text-sm font-semibold placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+      </label>
     </div>
 
     <!-- Theme + Menu (stay on the first row on phones) -->
@@ -81,14 +89,20 @@
         <button id="boardMenuBtn" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer" title="Board options">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z" /></svg>
         </button>
-        <div id="boardMenuDropdown" class="hidden absolute right-0 mt-2 w-60 rounded-2xl bg-white dark:bg-slate-800 shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 z-50">
+        <div id="boardMenuDropdown" class="hidden absolute right-0 mt-2 w-64 max-h-[75vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-800 shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 z-50">
           <button id="syncMenuBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">☁️ Sync Across Devices</button>
           <button id="installAppBtn" class="hidden w-full text-left px-4 py-2.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">📲 Install as App</button>
+          <button id="exportMarkdownBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">📝 Download Notes as Markdown</button>
+          <button id="trashMenuBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">🗑 Trash (30-day restore)</button>
+          <button id="safetyCopiesBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">🛟 Safety Copies</button>
+          <button id="renameBoardBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">✏️ Rename This Board</button>
+          <div class="my-1 border-t border-slate-200 dark:border-slate-700"></div>
           <button id="exportBoardBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">📦 Export Backup (with files)</button>
           <button id="importBoardBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">📥 Import Backup</button>
           <button id="clearFiltersBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">🔍 Show All Notes</button>
           <div class="my-1 border-t border-slate-200 dark:border-slate-700"></div>
           <button id="clearBoardBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer">🧹 Clear Board (start fresh)</button>
+          <button id="deleteBoardBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer">🗂 Delete This Board</button>
           <button id="resetDemoBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer">🔄 Reset Sample Board</button>
           <div class="mt-1 px-4 pt-2 pb-1 border-t border-slate-200 dark:border-slate-700 text-[10px] text-slate-400 dark:text-slate-500" id="appVersionLabel">Saved on this device</div>
         </div>
@@ -143,7 +157,7 @@
       <div class="flex-1 overflow-y-auto p-5 space-y-4 select-text">
         <div>
           <label for="modalTitleInput" class="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Note Subject / Title</label>
-          <input id="modalTitleInput" type="text" placeholder="Enter note title..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <input id="modalTitleInput" type="text" placeholder="Title (optional — made from your note)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-base focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -167,7 +181,14 @@
             <label for="modalBodyInput" class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Full Note Content</label>
             <span id="modalSnippetPreview" class="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 truncate">20-char glance: "..."</span>
           </div>
-          <textarea id="modalBodyInput" rows="7" placeholder="Write as much detail as you need here... In Glance mode the board shows the first 20 characters." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+          <div id="editorToolbar" class="flex flex-wrap items-center gap-1 mb-1.5">
+            <button type="button" data-fmt="bold" title="Bold (Ctrl/⌘+B)" class="fmt-btn h-8 min-w-[2rem] px-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs text-slate-700 dark:text-slate-200 cursor-pointer font-extrabold">B</button>
+            <button type="button" data-fmt="italic" title="Italic (Ctrl/⌘+I)" class="fmt-btn h-8 min-w-[2rem] px-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs text-slate-700 dark:text-slate-200 cursor-pointer italic font-serif font-bold">I</button>
+            <button type="button" data-fmt="list" title="Bulleted list" class="fmt-btn h-8 min-w-[2rem] px-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs text-slate-700 dark:text-slate-200 cursor-pointer font-semibold">• List</button>
+            <button type="button" data-fmt="outdent" title="Outdent (Shift+Tab)" class="fmt-btn h-8 min-w-[2rem] px-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs text-slate-700 dark:text-slate-200 cursor-pointer font-semibold">⇤</button>
+            <button type="button" data-fmt="indent" title="Indent (Tab)" class="fmt-btn h-8 min-w-[2rem] px-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs text-slate-700 dark:text-slate-200 cursor-pointer font-semibold">⇥</button>
+          </div>
+          <textarea id="modalBodyInput" rows="7" placeholder="Write your note… The title fills itself in from the first few words. **bold**, *italic*, • lists, Tab to indent." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
         </div>
 
         <div class="rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-4">
@@ -189,7 +210,7 @@
       </div>
 
       <div class="modal-safe-bottom flex items-center justify-between gap-2 px-5 pt-3.5 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-800">
-        <button id="modalDeleteNoteBtn" class="px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-100 dark:text-rose-400 dark:hover:bg-rose-950/50 transition cursor-pointer">🗑 Delete<span class="hidden sm:inline"> Note</span></button>
+        <button id="modalDeleteNoteBtn" class="px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-100 dark:text-rose-400 dark:hover:bg-rose-950/50 transition cursor-pointer">🗑 Trash<span class="hidden sm:inline"> Note</span></button>
         <div class="flex items-center gap-2">
           <button id="modalBringFrontBtn" class="px-3 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-xs font-semibold transition cursor-pointer">⬆️ <span class="hidden sm:inline">Bring to </span>Front</button>
           <button id="modalSaveBtn" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer">Save & Close</button>
@@ -267,11 +288,56 @@
     </div>
   </div>
 
+  <!-- ==================== TRASH ==================== -->
+  <div id="trashModal" class="hidden fixed inset-0 z-[60] flex items-stretch sm:items-center justify-center sm:p-6 bg-slate-950/60 backdrop-blur-xs">
+    <div class="w-full sm:max-w-lg h-full sm:h-auto sm:max-h-[85vh] flex flex-col sm:rounded-3xl bg-white dark:bg-slate-900 sm:border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden">
+      <div class="modal-safe-top flex items-center justify-between gap-2 px-5 pb-3.5 border-b border-slate-200 dark:border-slate-800">
+        <div><h2 class="text-base font-extrabold">🗑 Trash</h2><p class="text-[11px] text-slate-500 dark:text-slate-400">Notes stay here 30 days, then are deleted for good on every device.</p></div>
+        <div class="flex items-center gap-1">
+          <button id="emptyTrashBtn" class="px-3 py-1.5 rounded-xl text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-40 cursor-pointer">Empty</button>
+          <button id="closeTrashModalBtn" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer" title="Close"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg></button>
+        </div>
+      </div>
+      <div id="trashList" class="modal-safe-bottom flex-1 overflow-y-auto p-4 space-y-2 select-text"></div>
+    </div>
+  </div>
+
+  <!-- ==================== SAFETY COPIES ==================== -->
+  <div id="safetyModal" class="hidden fixed inset-0 z-[60] flex items-stretch sm:items-center justify-center sm:p-6 bg-slate-950/60 backdrop-blur-xs">
+    <div class="w-full sm:max-w-lg h-full sm:h-auto sm:max-h-[85vh] flex flex-col sm:rounded-3xl bg-white dark:bg-slate-900 sm:border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden">
+      <div class="modal-safe-top flex items-center justify-between gap-2 px-5 pb-3.5 border-b border-slate-200 dark:border-slate-800">
+        <div><h2 class="text-base font-extrabold">🛟 Safety Copies</h2><p class="text-[11px] text-slate-500 dark:text-slate-400">Made automatically before every app update, also saved to your repo’s <span class="font-mono">snapshots/</span> folder.</p></div>
+        <button id="closeSafetyModalBtn" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer" title="Close"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg></button>
+      </div>
+      <div class="modal-safe-bottom flex-1 overflow-y-auto p-4 space-y-2 select-text">
+        <button id="makeSafetyCopyBtn" class="w-full px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold cursor-pointer">＋ Make a safety copy now</button>
+        <div id="safetyList" class="space-y-2"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Note menu, string popover, connect banner -->
+  <div id="noteMenu" role="menu" class="hidden fixed z-[65] w-72 p-1.5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xl"></div>
+  <div id="linkPopover" class="hidden fixed z-[65]">
+    <button id="cutLinkBtn" class="px-3 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold shadow-xl cursor-pointer">✂️ Cut string</button>
+  </div>
+  <div id="connectBanner" class="hidden fixed top-24 left-1/2 -translate-x-1/2 z-[66] flex items-center gap-3 pl-4 pr-1.5 py-1.5 rounded-full bg-rose-600 text-white text-xs font-bold shadow-xl whitespace-nowrap">
+    🧵 Tap the note to connect to
+    <button id="connectCancelBtn" class="px-3 py-1 rounded-full bg-white/20 hover:bg-white/30 cursor-pointer">Cancel</button>
+  </div>
+
+  <!-- Trash can (drag a note onto it) -->
+  <button id="trashCan" class="trash-can fixed left-3 safe-bottom-float z-40 w-12 h-12 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-700 shadow-lg flex items-center justify-center text-xl cursor-pointer" title="Trash — drag a note here to throw it away">
+    🗑
+    <span id="trashCount" class="hidden absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center"></span>
+  </button>
+
   <!-- ==================== CONFIRM DIALOG ==================== -->
   <div id="confirmModal" class="hidden fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
     <div class="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-5 shadow-2xl">
       <h3 id="confirmTitle" class="text-base font-extrabold">Are you sure?</h3>
       <p id="confirmMessage" class="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300"></p>
+      <input id="confirmInput" type="text" class="hidden mt-3 w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500" />
       <div class="mt-5 flex justify-end gap-2">
         <button id="confirmCancelBtn" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer">Cancel</button>
         <button id="confirmOkBtn" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer">Confirm</button>
