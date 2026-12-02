@@ -29,6 +29,7 @@ if (!push || !push.vapid || !Array.isArray(push.subscriptions) || !push.subscrip
   process.exit(0);
 }
 const sentFile = readJson('push-sent.json', {});
+const sentBefore = JSON.stringify({ sent: sentFile.sent || {}, gone: sentFile.gone || [], testDone: sentFile.testDone || 0 }); // snapshot before anything changes
 const sent = sentFile.sent && typeof sentFile.sent === 'object' ? sentFile.sent : {};
 const gone = new Set(Array.isArray(sentFile.gone) ? sentFile.gone : []);
 const appUrl = push.appUrl || 'https://jonathanbrauer-source.github.io/stickyboard/';
@@ -92,8 +93,7 @@ for (const m of messages) {
 // forget entries for due dates long past
 for (const [k, t] of Object.entries(sent)) if (NOW - t > 90 * DAY) delete sent[k];
 const out = { sent, gone: [...gone], testDone: sentFile.testDone || 0, lastRun: NOW, lastResult: { sent: ok, failed, checkedNotes: notes.length } };
-const before = JSON.stringify({ ...sentFile, lastRun: 0, lastResult: 0 });
-const after = JSON.stringify({ ...out, lastRun: 0, lastResult: 0 });
+const sentAfter = JSON.stringify({ sent: out.sent, gone: out.gone, testDone: out.testDone });
 // only commit when something changed, or once a day so the app can show the checker is alive
-if (before !== after || NOW - Number(sentFile.lastRun || 0) > DAY) fs.writeFileSync(path.join(ROOT, 'push-sent.json'), JSON.stringify(out, null, 1) + '\n');
+if (sentBefore !== sentAfter || NOW - Number(sentFile.lastRun || 0) > DAY) fs.writeFileSync(path.join(ROOT, 'push-sent.json'), JSON.stringify(out, null, 1) + '\n');
 console.log(`Checked ${notes.length} note(s) with due dates · sent ${ok} · failed ${failed}`);

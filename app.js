@@ -9,7 +9,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.4.0';
+  const APP_VERSION = '2.4.1';
   const LEGACY_STORAGE_KEY = 'stickyboard_studio_v1';
   const IS_EXTENSION = location.protocol === 'chrome-extension:';
   const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -5246,6 +5246,8 @@
     const [yml, js] = await Promise.all(['push/reminders.yml', 'push/reminders.mjs'].map((f) => fetch(f, { cache: 'no-store' }).then((r) => (r.ok ? r.text() : Promise.reject(new Error(f))))));
     const a = await Sync.repoPutText(SCRIPT_FILE, js, 'StickyBoard: reminder checker script');
     if (a >= 300) return a;
+    // Writing a workflow needs the token's Workflows permission; if one is already installed, keep it.
+    if (await Sync.repoGetText(WORKFLOW_FILE).catch(() => null)) return 200;
     return Sync.repoPutText(WORKFLOW_FILE, yml, 'StickyBoard: reminder checker (runs every 30 min)');
   }
 
@@ -5348,6 +5350,17 @@
     $('remindersTestBtn').addEventListener('click', sendTestReminder);
     if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => e.data && e.data.type === 'open-note' && openNoteFromUrl(e.data.url));
     if (new URLSearchParams(location.search).get('note')) setTimeout(() => openNoteFromUrl(location.href), 300);
+    // Devices with reminders on keep the repo's reminder script current (once per app version).
+    setTimeout(async () => {
+      try {
+        if (!Sync.isOn() || !(await currentSubscription())) return;
+        const meta = (await DB.get('kv', 'meta').catch(() => null)) || {};
+        if (meta.reminderScript === APP_VERSION) return;
+        if ((await installReminderChecker()) < 300) await DB.update('kv', 'meta', (m) => ({ ...(m || {}), reminderScript: APP_VERSION }));
+      } catch (err) {
+        console.warn('Could not update the reminder checker', err);
+      }
+    }, 8000);
   }
 
   // ==================== BOOT ====================
