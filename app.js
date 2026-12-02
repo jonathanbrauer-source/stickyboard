@@ -9,7 +9,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.2.0';
+  const APP_VERSION = '2.3.0';
   const LEGACY_STORAGE_KEY = 'stickyboard_studio_v1';
   const IS_EXTENSION = location.protocol === 'chrome-extension:';
   const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -2415,6 +2415,28 @@
       }
     }
 
+    async function syncBookmarks() {
+      const path = 'bookmarks.json';
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const remote = await fetchJson(path);
+        if (remote.data) {
+          const R = normalizeBookmarks(remote.data);
+          knownCanon.set(path, canon(bmShared(R)));
+          metaFor(path).sha = remote.sha;
+          await applyBookmarks(mergeBookmarks(bookmarks, R));
+        } else if (remote.missing) {
+          knownCanon.set(path, null);
+          metaFor(path).sha = null;
+          if (!bookmarks.marks.length && bookmarks.folders.length <= 1 && !Object.keys(bookmarks.deleted).length) return;
+        }
+        const mine = canon(bmShared(bookmarks));
+        if (mine === knownCanon.get(path)) return;
+        const payload = { format: 'stickyboard-bookmarks', version: 1, updatedAt: Date.now(), updatedBy: cfg.device, ...bmShared(bookmarks) };
+        if (await putJson(path, payload, mine, `StickyBoard: bookmarks from ${cfg.device}`)) return;
+        metaFor(path).etag = null;
+      }
+    }
+
     async function uploadSnapshots() {
       const list = (await DB.get('kv', 'snapshots').catch(() => null)) || [];
       for (const s of list) {
@@ -2472,6 +2494,7 @@
     async function cycle() {
       localFileIds = new Set(await DB.keys('files').catch(() => []));
       await syncIndex();
+      await syncBookmarks();
       await syncBoard(liveCtx());
       for (const b of [...boardsIndex.boards]) {
         if (b.id === boardsIndex.activeId) continue;
@@ -2692,6 +2715,7 @@
       MAX_BYTES,
       AUTO_DOWNLOAD_MAX,
       _merge: mergeBoards,
+      _mergeIndex: mergeIndex,
       _apply: (m) => applyShared(m),
     };
   })();
@@ -2868,7 +2892,23 @@
     } catch (_) {}
     boardsIndex = normalizeIndex(ix);
   }
-  const saveIndex = () => DB.put('kv', 'boards_index', boardsIndex).catch((err) => console.warn('Could not save board list', err));
+  /** Save the board list, folding in boards another tab or the Chrome bubble added meanwhile. */
+  const saveIndex = async () => {
+    const before = boardsIndex.boards.length;
+    try {
+      await DB.update('kv', 'boards_index', (cur) => {
+        if (cur && Array.isArray(cur.boards)) {
+          const m = Sync._mergeIndex(boardsIndex, normalizeIndex(cur));
+          boardsIndex.boards = m.boards;
+          boardsIndex.deletedBoards = m.deletedBoards;
+        }
+        return boardsIndex;
+      });
+    } catch (err) {
+      console.warn('Could not save board list', err);
+    }
+    if (boardsIndex.boards.length !== before) renderBoardSelector();
+  };
   const boardName = (id) => (boardsIndex.boards.find((b) => b.id === id) || {}).name || 'board';
   const activeBoard = () => boardsIndex.boards.find((b) => b.id === boardsIndex.activeId) || boardsIndex.boards[0];
 
@@ -3464,7 +3504,15 @@
   }
 
   // ==================== QUICK CAPTURE INBOX (Chrome toolbar bubble) ====================
+  /** Boards or bookmarks added by the Chrome bubble while this tab was open. */
+  async function refreshFromStorage() {
+    const raw = await DB.get('kv', 'boards_index').catch(() => null);
+    if (raw) applyIndex(Sync._mergeIndex(boardsIndex, normalizeIndex(raw)));
+    if (bookmarks) await bookmarksFromStorage();
+  }
+
   async function ingestQuickNotes() {
+    await refreshFromStorage();
     let taken = [];
     try {
       await DB.update('kv', 'quick_queue', (q) => {
@@ -4007,6 +4055,7 @@
       tabChannel.onmessage = (e) => {
         const m = e.data || {};
         if (m.type === 'quick-note') ingestQuickNotes();
+        else if (m.type === 'bookmarks-saved' && m.from !== TAB_ID) bookmarksFromStorage();
         else if (m.type === 'board-saved' && m.from !== TAB_ID && m.boardId === boardsIndex.activeId) {
           clearTimeout(tabMergeTimer);
           tabMergeTimer = setTimeout(mergeFromStorage, 150);
@@ -4115,6 +4164,805 @@
     renderModalAttachments(note);
   }
 
+  // ==================== BOOKMARKS (sidebar library · synced as bookmarks.json) ====================
+  const BM_COLORS = ['#0284c7', '#e11d48', '#16a34a', '#ea580c', '#7c3aed', '#0891b2', '#ca8a04', '#db2777', '#4f46e5'];
+  const BM_ICONS = ['📁', '🚚', '🏠', '🌿', '🧾', '🛠️', '💡', '📚', '🛒'];
+  const BM_INBOX = 'inbox';
+  const BM_WHEEL_MAX = 8;
+  const BM_TOMB_TTL = 180 * 864e5;
+  let bookmarks = null;
+  let bmUi = { open: false, view: 'folders', width: 0, height: 0, dock: 'right' };
+  let bmFolder = null;
+  let bmRot = 0;
+  let bmSel = 0;
+  let bmQuery = '';
+  let bmDdOpen = true;
+  let bmDrag = null;
+  let bmSuppressClick = false;
+  let bmMenu = null;
+  let bmNoteHits = [];
+  let bmSearchSeq = 0;
+
+  const bmEsc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const safeHttpUrl = (u) => (/^https?:\/\/\S+$/i.test(String(u || '').trim()) ? String(u).trim() : '');
+  const domainOf = (url) => {
+    try {
+      return new URL(url).hostname.replace(/^www\./, '');
+    } catch (_) {
+      return '';
+    }
+  };
+  const bmColorFor = (d) => BM_COLORS[[...String(d || '?')].reduce((a, c) => a + c.charCodeAt(0), 0) % BM_COLORS.length];
+  const bmTimes = (m) => {
+    const out = {};
+    if (m && typeof m === 'object') for (const [k, v] of Object.entries(m)) if (Number(v) > 0) out[k] = Number(v);
+    return out;
+  };
+
+  function normalizeBookmarks(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const folders = (Array.isArray(r.folders) ? r.folders : [])
+      .filter((f) => f && f.id)
+      .map((f, i) => ({
+        id: String(f.id),
+        name: String(f.name || 'Folder').slice(0, 40),
+        color: /^#[0-9a-f]{3,8}$/i.test(f.color || '') ? f.color : BM_COLORS[i % BM_COLORS.length],
+        icon: String(f.icon || '📁').slice(0, 4),
+        createdAt: Number(f.createdAt) || 1,
+        updatedAt: Number(f.updatedAt) || 0,
+      }));
+    if (!folders.some((f) => f.id === BM_INBOX)) folders.unshift({ id: BM_INBOX, name: 'To sort', color: '#f97316', icon: '📥', createdAt: 0, updatedAt: 0 });
+    folders.sort((a, b) => (a.id === BM_INBOX ? -1 : b.id === BM_INBOX ? 1 : a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)));
+    const marks = (Array.isArray(r.marks) ? r.marks : [])
+      .filter((m) => m && m.id && safeHttpUrl(m.url))
+      .map((m) => {
+        const createdAt = Number(m.createdAt) || Date.now();
+        return {
+          id: String(m.id),
+          title: String(m.title || m.pageTitle || domainOf(m.url)).slice(0, 300),
+          url: safeHttpUrl(m.url),
+          pageTitle: String(m.pageTitle || '').slice(0, 300),
+          folder: String(m.folder || BM_INBOX),
+          tags: Array.isArray(m.tags) ? m.tags.map(String).filter(Boolean).slice(0, 12) : [],
+          note: m.note && m.note.noteId ? { boardId: String(m.note.boardId || 'default'), noteId: String(m.note.noteId), title: String(m.note.title || '') } : null,
+          order: Number(m.order) || createdAt,
+          createdAt,
+          updatedAt: Number(m.updatedAt) || 0,
+        };
+      })
+      .sort((a, b) => b.order - a.order || (a.id < b.id ? -1 : 1));
+    return { folders, marks, deleted: bmTimes(r.deleted) };
+  }
+
+  /** Union of two bookmark libraries: newest edit of each item wins, deletions win over older edits. */
+  function mergeBookmarks(L, R) {
+    const deleted = { ...L.deleted };
+    for (const [k, t] of Object.entries(R.deleted || {})) deleted[k] = Math.max(deleted[k] || 0, t);
+    const pick = (a, b) => {
+      const m = new Map();
+      for (const x of [...a, ...b]) {
+        const p = m.get(x.id);
+        if (!p || (x.updatedAt || 0) > (p.updatedAt || 0)) m.set(x.id, x);
+      }
+      return [...m.values()].filter((x) => {
+        if (x.id === BM_INBOX) return true;
+        const t = deleted[x.id];
+        if (t && t >= (x.updatedAt || 0)) return false;
+        if (t) delete deleted[x.id];
+        return true;
+      });
+    };
+    const folders = pick(L.folders, R.folders);
+    const marks = pick(L.marks, R.marks);
+    const cutoff = Date.now() - BM_TOMB_TTL;
+    for (const [k, t] of Object.entries(deleted)) if (t < cutoff) delete deleted[k];
+    return normalizeBookmarks({ folders, marks, deleted });
+  }
+  const bmShared = (b) => ({
+    folders: [...b.folders].sort((x, y) => (x.id < y.id ? -1 : 1)),
+    marks: [...b.marks].sort((x, y) => (x.id < y.id ? -1 : 1)),
+    deleted: b.deleted,
+  });
+  const bmSame = (a, b) => JSON.stringify(bmShared(a)) === JSON.stringify(bmShared(b));
+
+  async function loadBookmarks() {
+    bookmarks = normalizeBookmarks(await DB.get('kv', 'bookmarks').catch(() => null));
+    const ui = await DB.get('kv', 'bookmarks_ui').catch(() => null);
+    if (ui && typeof ui === 'object') bmUi = { ...bmUi, ...ui };
+    if (!['folders', 'tiles', 'list'].includes(bmUi.view)) bmUi.view = 'folders';
+  }
+  const saveBmUi = () => DB.put('kv', 'bookmarks_ui', bmUi).catch(() => {});
+
+  /** Write the library, folding in anything another tab or the Chrome bubble saved meanwhile. */
+  async function persistBookmarks() {
+    let merged = bookmarks;
+    try {
+      await DB.update('kv', 'bookmarks', (cur) => (merged = mergeBookmarks(bookmarks, normalizeBookmarks(cur))));
+    } catch (err) {
+      console.warn('Could not save bookmarks', err);
+    }
+    bookmarks = merged;
+  }
+
+  async function bmChanged() {
+    renderBookmarks();
+    await persistBookmarks();
+    if (tabChannel) tabChannel.postMessage({ type: 'bookmarks-saved', from: TAB_ID });
+    Sync.requestSync();
+    renderBookmarks();
+  }
+
+  /** Merged copy from GitHub or another tab. */
+  async function applyBookmarks(next) {
+    if (bmSame(next, bookmarks)) return false;
+    bookmarks = next;
+    await persistBookmarks();
+    renderBookmarks();
+    return true;
+  }
+  async function bookmarksFromStorage() {
+    const raw = await DB.get('kv', 'bookmarks').catch(() => null);
+    if (raw) await applyBookmarks(mergeBookmarks(bookmarks, normalizeBookmarks(raw)));
+  }
+
+  const bmF = (id) => bookmarks.folders.find((f) => f.id === id) || bookmarks.folders.find((f) => f.id === BM_INBOX);
+  const bmFolderOf = (m) => bmF(m.folder).id;
+  const bmIdx = (id) => bookmarks.marks.findIndex((m) => m.id === id);
+  const bmGet = (id) => bookmarks.marks.find((m) => m.id === id);
+  const bmMatch = (m) => !bmQuery || `${m.title} ${m.pageTitle} ${m.url} ${m.tags.join(' ')} ${(m.note && m.note.title) || ''}`.toLowerCase().includes(bmQuery);
+  const bmSavedLabel = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+  const bmHl = (s) => {
+    const e = bmEsc(s);
+    if (!bmQuery) return e;
+    const q = bmEsc(bmQuery).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return e.replace(new RegExp(q, 'gi'), (x) => `<mark>${x}</mark>`);
+  };
+  const bmFav = (m, cls = 'bm-fav') => {
+    const d = domainOf(m.url);
+    return `<span class="${cls}" style="background:${bmColorFor(d)}">${bmEsc((d[0] || '?').toUpperCase())}</span>`;
+  };
+  const bmMeta = (m) => `${bmEsc(domainOf(m.url))} · saved ${bmSavedLabel(m.createdAt)} · ${bmEsc(bmF(m.folder).name)}`;
+  const bmPin = (m) => (m.note ? `<button class="bm-pin" data-bm-goto="${bmEsc(m.note.boardId)}|${bmEsc(m.note.noteId)}">📌 On “${bmEsc(m.note.title || 'a note')}”${m.note.boardId !== boardsIndex.activeId ? ` · ${bmEsc(boardName(m.note.boardId))}` : ''}</button>` : '');
+  const bmRow = (m, hl = false) => `<div class="bm-lrow" data-bm-drag="${m.id}" data-bm-drop-tile="${m.id}">${bmFav(m)}<div class="bm-min"><a class="bm-title" href="${bmEsc(m.url)}" target="_blank" rel="noopener noreferrer" data-bm-open="${m.id}">${hl ? bmHl(m.title) : bmEsc(m.title)}</a><div class="bm-meta">${bmMeta(m)}</div>
+    ${m.tags.length ? `<div class="bm-tags">${m.tags.map((t) => `<span class="bm-tag">${bmEsc(t)}</span>`).join('')}</div>` : ''}${bmPin(m)}</div>
+    <button class="bm-more" data-bm-more="${m.id}" aria-label="Options for ${bmEsc(m.title)}">⋯</button></div>`;
+  const bmCount = (fid) => bookmarks.marks.filter((m) => bmFolderOf(m) === fid).length;
+
+  function renderBookmarkFolders() {
+    const bar = $('bmFolders');
+    const chips = () =>
+      bookmarks.folders.map((f) => `<button class="bm-fold" data-bm-drop-folder="${f.id}" data-bm-open-folder="${f.id}"><span class="bm-sw" style="background:${f.color}"></span>${bmEsc(f.name)} <b>${bmCount(f.id)}</b></button>`).join('');
+    if (bmFolder && !bmQuery) {
+      const f = bmF(bmFolder);
+      bar.innerHTML =
+        `<button class="bm-crumb" id="bmBack">‹ All folders</button><span class="bm-sep">/</span><span class="bm-here"><span class="bm-sw" style="background:${f.color}"></span>${f.icon} ${bmEsc(f.name)} <b>${bmCount(f.id)}</b></span>` +
+        (f.id !== BM_INBOX ? `<button class="bm-folder-more" data-bm-folder-menu="${f.id}" aria-label="Folder options">⋯</button>` : '') +
+        (bmDrag && bmDrag.on ? `<span class="bm-dragall">· drop on:</span>${chips()}` : '');
+      bar.classList.toggle('bm-wrap', !!(bmDrag && bmDrag.on));
+      return;
+    }
+    bar.classList.remove('bm-wrap');
+    bar.innerHTML = chips() + `<button class="bm-fold" id="bmAddFolder">＋ Folder</button>`;
+  }
+
+  function bmTray() {
+    const inbox = bookmarks.marks.filter((m) => bmFolderOf(m) === BM_INBOX);
+    if (!inbox.length || bmFolder === BM_INBOX) return '';
+    return `<div class="bm-tray">📥 <b>${inbox.length} new</b> saved from Chrome — drag each one onto a folder
+      <div class="bm-strip">${inbox.map((m) => `<div class="bm-mini" data-bm-drag="${m.id}">${bmFav(m)}<span>${bmEsc(m.title)}</span></div>`).join('')}</div></div>`;
+  }
+
+  function bmWheel(items, hub, isFolders) {
+    const n = items.length;
+    const step = 360 / Math.max(n, 1);
+    const orbs = items
+      .map((it, i) => {
+        const a = ((i - bmRot) * step - 90) * (Math.PI / 180);
+        const x = 50 + 40 * Math.cos(a);
+        const y = 50 + 40 * Math.sin(a);
+        return isFolders
+          ? `<button class="bm-orb bm-fold-orb" style="left:${x}%;top:${y}%" data-bm-open-folder="${it.id}" data-bm-drop-folder="${it.id}"><span class="bm-disc" style="background:${it.color}">${it.icon}</span><span class="bm-cap">${bmEsc(it.name)} (${bmCount(it.id)})</span></button>`
+          : `<button class="bm-orb ${i === bmSel ? 'bm-orb-sel' : ''}" style="left:${x}%;top:${y}%" data-bm-drag="${it.id}" data-bm-pick="${i}"><span class="bm-disc" style="background:${bmColorFor(domainOf(it.url))}">${bmEsc((domainOf(it.url)[0] || '?').toUpperCase())}</span><span class="bm-cap">${bmEsc(it.title)}</span></button>`;
+      })
+      .join('');
+    return `<div class="bm-wheel"><div class="bm-ring"></div>${hub}${orbs}</div>${n > 1 ? `<div class="bm-spin"><button data-bm-spin="-1" aria-label="Turn left">◀</button><button data-bm-spin="1" aria-label="Turn right">▶</button></div>` : ''}`;
+  }
+
+  function bmSearchView() {
+    const hitB = bookmarks.marks.filter(bmMatch);
+    if (!bmNoteHits.length && !hitB.length) return `<div class="bm-empty">Nothing in your notes or bookmarks matches “${bmEsc(bmQuery)}”.</div>`;
+    const notes = bmNoteHits.length
+      ? `<div class="bm-nlist">${bmNoteHits
+          .slice(0, 40)
+          .map(
+            (h) => `<button class="bm-nres" data-bm-goto="${bmEsc(h.boardId)}|${bmEsc(h.id)}"><span class="bm-sq" style="background:${(NOTE_COLORS[h.color] || NOTE_COLORS.amber).swatch}">📝</span><div class="bm-min"><div class="bm-ntitle">${bmHl(h.title || deriveTitle(h.body) || 'Untitled')}</div><div class="bm-meta">${bmHl(stripMarkdown(h.body).replace(/\s+/g, ' ').slice(0, 140))}</div><div class="bm-meta">${URGENCY_CONFIG[h.urgency] ? `${URGENCY_CONFIG[h.urgency].emoji} ${URGENCY_CONFIG[h.urgency].label}` : ''}${h.boardId !== boardsIndex.activeId ? ` · on ${bmEsc(boardName(h.boardId))}` : ''}</div></div></button>`
+          )
+          .join('')}</div>`
+      : `<p class="bm-note8">No notes match.</p>`;
+    return `<div class="bm-sec">📝 Notes · ${bmNoteHits.length}</div>${notes}<div class="bm-sec">🔖 Bookmarks · ${hitB.length}</div>${hitB.length ? `<div class="bm-list">${hitB.map((m) => bmRow(m, true)).join('')}</div>` : `<p class="bm-note8">No bookmarks match.</p>`}`;
+  }
+
+  function renderBookmarks() {
+    const panel = $('bmPanel');
+    if (!panel || !bookmarks) return;
+    $('bmCount').textContent = bookmarks.marks.length;
+    document.querySelectorAll('[data-bm-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.bmView === bmUi.view)));
+    if (bmFolder && !bookmarks.folders.some((f) => f.id === bmFolder)) bmFolder = null;
+    renderBookmarkFolders();
+    const body = $('bmBody');
+    if (bmQuery) {
+      body.innerHTML = bmSearchView();
+      return;
+    }
+    if (bmUi.view === 'folders') {
+      if (!bmFolder) {
+        const hub = `<div class="bm-hub" style="background:#334155"><span class="bm-ic">🔖</span><strong>All bookmarks</strong><small>${bookmarks.marks.length} saved</small></div>`;
+        body.innerHTML = bmTray() + `<div class="bm-wheelhead">Tap a folder to open it · drop bookmarks on a folder to file them</div>` + bmWheel(bookmarks.folders, hub, true);
+        return;
+      }
+      const f = bmF(bmFolder);
+      const items = bookmarks.marks.filter((m) => bmFolderOf(m) === f.id);
+      const head = `<div class="bm-wheelhead">${items.length} bookmark${items.length === 1 ? '' : 's'} in ${bmEsc(f.name)}</div>`;
+      if (items.length > BM_WHEEL_MAX) {
+        body.innerHTML =
+          bmTray() +
+          head +
+          `<div class="bm-dd ${bmDdOpen ? 'bm-open' : ''}" data-bm-drop-folder="${f.id}"><button class="bm-ddbtn" id="bmDd"><span class="bm-sw" style="background:${f.color}"></span>${f.icon} ${bmEsc(f.name)} · ${items.length}<span class="bm-chev">▾</span></button>
+          <div class="bm-ddlist">${items.map((m) => bmRow(m)).join('')}</div></div><p class="bm-note8">More than ${BM_WHEEL_MAX} bookmarks, so this folder shows as a scrolling list instead of a wheel.</p>`;
+        return;
+      }
+      bmSel = Math.min(bmSel, Math.max(items.length - 1, 0));
+      const hub = `<div class="bm-hub" data-bm-drop-folder="${f.id}" style="background:${f.color}"><span class="bm-ic">${f.icon}</span><strong>${bmEsc(f.name)}</strong><small>${items.length} bookmark${items.length === 1 ? '' : 's'}</small></div>`;
+      const s = items[bmSel];
+      body.innerHTML =
+        bmTray() +
+        head +
+        (items.length
+          ? bmWheel(items, hub, false) +
+            `<div class="bm-card">${bmFav(s)}<div class="bm-min"><a class="bm-title" href="${bmEsc(s.url)}" target="_blank" rel="noopener noreferrer" data-bm-open="${s.id}">${bmEsc(s.title)} ↗</a><div class="bm-meta">${bmMeta(s)}</div>${bmPin(s)}</div><button class="bm-more" data-bm-more="${s.id}" aria-label="Options">⋯</button></div>`
+          : `<div class="bm-wheel"><div class="bm-ring"></div>${hub}</div><div class="bm-empty">Empty folder — drag bookmarks onto the circle.</div>`);
+      return;
+    }
+    const items = bookmarks.marks.filter((m) => !bmFolder || bmFolderOf(m) === bmFolder);
+    if (!items.length) {
+      body.innerHTML = bmTray() + `<div class="bm-empty">${bookmarks.marks.length ? 'No bookmarks in this folder yet.' : 'No bookmarks yet. Save one from the Chrome bubble, or tap ＋ Link.'}</div>`;
+      return;
+    }
+    body.innerHTML =
+      bmTray() +
+      (bmUi.view === 'tiles'
+        ? `<div class="bm-grid">${items
+            .map(
+              (m) =>
+                `<article class="bm-tile" data-bm-drag="${m.id}" data-bm-drop-tile="${m.id}"><div class="bm-top" style="background:${bmColorFor(domainOf(m.url))}">${bmFav(m)}</div><div class="bm-bd"><a class="bm-title bm-clamp" href="${bmEsc(m.url)}" target="_blank" rel="noopener noreferrer" data-bm-open="${m.id}">${bmEsc(m.title)}</a><div class="bm-meta">${bmEsc(domainOf(m.url))}</div>${m.note ? `<div class="bm-pin-s">📌 ${bmEsc(m.note.title)}</div>` : ''}</div><button class="bm-more" data-bm-more="${m.id}" aria-label="Options">⋯</button></article>`
+            )
+            .join('')}</div>`
+        : `<div class="bm-list">${items.map((m) => bmRow(m)).join('')}</div>`);
+  }
+
+  // ---------- actions ----------
+  function bmMove(id, folderId) {
+    const m = bmGet(id);
+    if (!m || bmFolderOf(m) === folderId) return;
+    m.folder = folderId;
+    m.updatedAt = Date.now();
+    bmChanged();
+    showToast(`Filed in ${bmF(folderId).name}`);
+  }
+
+  function bmReorder(id, beforeId) {
+    const list = bookmarks.marks;
+    const m = bmGet(id);
+    const ti = bmIdx(beforeId);
+    if (!m || ti < 0 || id === beforeId) return;
+    const target = list[ti];
+    const prev = list.slice(0, ti).reverse().find((x) => x.id !== id);
+    m.order = prev ? (prev.order + target.order) / 2 : target.order + 1000;
+    m.updatedAt = Date.now();
+    bookmarks.marks = normalizeBookmarks(bookmarks).marks;
+    bmChanged();
+  }
+
+  function bmAttach(id, noteId) {
+    const m = bmGet(id);
+    const n = findNote(noteId);
+    if (!m || !n) return;
+    if (!n.body.includes(m.url)) {
+      n.body = `${n.body}${n.body.trim() ? '\n\n' : ''}🔗 [${m.title.replace(/[[\]]/g, '')}](${m.url})`;
+      if (n.titleAuto) n.title = deriveTitle(n.body) || n.title;
+      touch(n, 'body', ...(n.titleAuto ? ['title'] : []));
+      changed();
+      refreshCard(n.id);
+    }
+    m.note = { boardId: boardsIndex.activeId, noteId: n.id, title: n.title || deriveTitle(n.body) || 'note' };
+    m.updatedAt = Date.now();
+    bmChanged();
+    flashNote(n.id);
+    showToast(`📌 Attached to “${m.note.title}”`);
+  }
+
+  function bmDelete(id) {
+    const m = bmGet(id);
+    if (!m) return;
+    bookmarks.marks.splice(bmIdx(id), 1);
+    bookmarks.deleted[id] = Date.now();
+    bmChanged();
+    showToast('Bookmark deleted', {
+      label: 'Undo',
+      onClick: () => {
+        delete bookmarks.deleted[id];
+        bookmarks.marks.push({ ...m, updatedAt: Date.now() + 1 });
+        bookmarks.marks = normalizeBookmarks(bookmarks).marks;
+        bmChanged();
+      },
+    });
+  }
+
+  async function bmAddLink() {
+    const url = await promptDialog({ title: 'Add a bookmark', message: 'Paste a web address (starts with https://).', value: '', placeholder: 'https://…', okLabel: 'Next' });
+    if (url == null) return;
+    const clean = safeHttpUrl(/^https?:\/\//i.test(url.trim()) ? url : `https://${url.trim()}`);
+    if (!clean || !domainOf(clean)) return showToast('That doesn’t look like a web address');
+    const title = await promptDialog({ title: 'Name it', message: 'Optional — leave blank to use the website name.', value: '', placeholder: domainOf(clean), okLabel: 'Save Bookmark' });
+    if (title == null) return;
+    const now = Date.now();
+    const folder = bmFolder && !bmQuery ? bmFolder : BM_INBOX;
+    bookmarks.marks.unshift({ id: uid('bm'), title: title.trim() || domainOf(clean), url: clean, pageTitle: '', folder, tags: [], note: null, order: now, createdAt: now, updatedAt: now });
+    bmChanged();
+    showToast(`🔖 Saved to ${bmF(folder).name}`);
+  }
+
+  async function bmNewFolder(input) {
+    const v = input.value.trim();
+    if (!v) return renderBookmarks();
+    if (bookmarks.folders.some((f) => f.name.toLowerCase() === v.toLowerCase())) {
+      showToast('You already have a folder with that name');
+      return renderBookmarks();
+    }
+    const now = Date.now();
+    const i = bookmarks.folders.length;
+    bookmarks.folders.push({ id: uid('fld'), name: v.slice(0, 40), color: BM_COLORS[i % BM_COLORS.length], icon: BM_ICONS[i % BM_ICONS.length], createdAt: now, updatedAt: now });
+    await bmChanged();
+    showToast(`Folder “${v}” added`);
+  }
+
+  async function bmFolderMenu(fid, anchor) {
+    const f = bmF(fid);
+    bmOpenMenu(anchor, `<button data-act="rename">✏️ Rename folder</button><div class="bm-lbl">Icon</div><div class="bm-icons">${BM_ICONS.map((ic) => `<button data-icon="${ic}">${ic}</button>`).join('')}</div><button data-act="delete" class="bm-danger">🗑 Delete folder</button>`, async (btn) => {
+      if (btn.dataset.icon) {
+        f.icon = btn.dataset.icon;
+        f.updatedAt = Date.now();
+        return bmChanged();
+      }
+      if (btn.dataset.act === 'rename') {
+        const name = await promptDialog({ title: 'Rename folder', message: '', value: f.name, okLabel: 'Rename' });
+        if (name && name.trim()) {
+          f.name = name.trim().slice(0, 40);
+          f.updatedAt = Date.now();
+          bmChanged();
+        }
+      } else if (btn.dataset.act === 'delete') {
+        const n = bmCount(f.id);
+        const ok = await confirmDialog({ title: `Delete “${f.name}”?`, message: n ? `Its ${n} bookmark${n === 1 ? '' : 's'} move back to To sort.` : 'The folder is empty.', okLabel: 'Delete Folder' });
+        if (!ok) return;
+        const now = Date.now();
+        bookmarks.marks.forEach((m) => {
+          if (m.folder === f.id) {
+            m.folder = BM_INBOX;
+            m.updatedAt = now;
+          }
+        });
+        bookmarks.folders = bookmarks.folders.filter((x) => x.id !== f.id);
+        bookmarks.deleted[f.id] = now;
+        bmFolder = null;
+        bmChanged();
+      }
+    });
+  }
+
+  function bmCloseMenu() {
+    if (bmMenu) bmMenu.remove();
+    bmMenu = null;
+  }
+  function bmOpenMenu(anchor, html, onPick) {
+    bmCloseMenu();
+    bmMenu = el('div', 'bm-menu');
+    bmMenu.innerHTML = html;
+    document.body.appendChild(bmMenu);
+    const r = anchor.getBoundingClientRect();
+    bmMenu.style.left = `${clamp(r.right - 230, 8, innerWidth - 238)}px`;
+    bmMenu.style.top = `${clamp(r.bottom + 4, 8, innerHeight - bmMenu.offsetHeight - 8)}px`;
+    bmMenu.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const b = ev.target.closest('button');
+      if (!b) return;
+      bmCloseMenu();
+      onPick(b);
+    });
+  }
+  function bmItemMenu(id, anchor) {
+    const m = bmGet(id);
+    if (!m) return;
+    const notes = state.notes.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 12);
+    bmOpenMenu(
+      anchor,
+      `<button data-act="open">↗ Open in new tab</button><button data-act="rename">✏️ Rename</button><button data-act="tags">🏷 Tags</button>
+      <div class="bm-lbl">Move to folder</div>${bookmarks.folders.map((f) => `<button data-mv="${f.id}">${f.icon} ${bmEsc(f.name)}${bmFolderOf(m) === f.id ? ' ✓' : ''}</button>`).join('')}
+      <div class="bm-lbl">Attach to a note on this board</div>${notes.length ? notes.map((n) => `<button data-at="${n.id}">📌 ${bmEsc(n.title || deriveTitle(n.body) || 'Untitled')}</button>`).join('') : '<div class="bm-lbl">No notes here yet</div>'}
+      <div class="bm-lbl"></div><button data-act="del" class="bm-danger">🗑 Delete bookmark</button>`,
+      async (b) => {
+        if (b.dataset.mv) bmMove(id, b.dataset.mv);
+        else if (b.dataset.at) bmAttach(id, b.dataset.at);
+        else if (b.dataset.act === 'open') window.open(m.url, '_blank', 'noopener');
+        else if (b.dataset.act === 'del') bmDelete(id);
+        else if (b.dataset.act === 'rename') {
+          const t = await promptDialog({ title: 'Rename bookmark', message: m.pageTitle ? `Page title: ${m.pageTitle}` : '', value: m.title, okLabel: 'Rename' });
+          if (t && t.trim()) {
+            m.title = t.trim().slice(0, 300);
+            m.updatedAt = Date.now();
+            bmChanged();
+          }
+        } else if (b.dataset.act === 'tags') {
+          const t = await promptDialog({ title: 'Tags', message: 'Separate tags with commas.', value: m.tags.join(', '), placeholder: 'pricing, sod, Delray', okLabel: 'Save Tags' });
+          if (t != null) {
+            m.tags = t.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 12);
+            m.updatedAt = Date.now();
+            bmChanged();
+          }
+        }
+      }
+    );
+  }
+
+  /** Scroll a note into view and flash it (opening its board first if needed). */
+  async function gotoNote(boardId, noteId) {
+    if (boardId && boardId !== boardsIndex.activeId) {
+      if (!boardsIndex.boards.some((b) => b.id === boardId)) return showToast('That note’s board was deleted');
+      await switchBoard(boardId);
+    }
+    if (!findNote(noteId)) return showToast('That note isn’t on the board any more');
+    if (!matchesFilter(findNote(noteId))) {
+      state.filterUrgency = 'all';
+      if (!bmQuery) {
+        searchQuery = '';
+        $('searchNotesInput').value = '';
+      }
+      renderAll();
+    }
+    flashNote(noteId);
+  }
+  function flashNote(noteId) {
+    const card = cardEls.get(noteId);
+    if (!card) return;
+    card.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+    card.classList.remove('bm-flash');
+    void card.offsetWidth;
+    card.classList.add('bm-flash');
+    setTimeout(() => card.classList.remove('bm-flash'), 1600);
+  }
+
+  /** Search every board's notes (the open board from memory, the rest from storage). */
+  async function bmSearchNotes() {
+    const seq = ++bmSearchSeq;
+    const q = bmQuery;
+    if (!q) {
+      bmNoteHits = [];
+      return;
+    }
+    const hits = [];
+    const hit = (n) => `${n.title} ${n.body} ${n.attachments.map((a) => a.name).join(' ')}`.toLowerCase().includes(q);
+    state.notes.filter(hit).forEach((n) => hits.push({ ...n, boardId: boardsIndex.activeId }));
+    for (const b of boardsIndex.boards) {
+      if (b.id === boardsIndex.activeId) continue;
+      const raw = await DB.get('kv', boardKey(b.id)).catch(() => null);
+      if (seq !== bmSearchSeq) return;
+      if (raw && Array.isArray(raw.notes)) normalizeState(raw).notes.filter(hit).forEach((n) => hits.push({ ...n, boardId: b.id }));
+    }
+    if (seq === bmSearchSeq) bmNoteHits = hits;
+  }
+
+  // ---------- open / size / dock ----------
+  const bmMobile = () => matchMedia('(max-width: 760px)').matches;
+  function applyBmLayout() {
+    const panel = $('bmPanel');
+    const work = $('workArea');
+    panel.classList.toggle('hidden', !bmUi.open);
+    work.classList.toggle('bm-left', bmUi.dock === 'left');
+    $('bookmarksBtn').setAttribute('aria-pressed', String(!!bmUi.open));
+    const maxW = Math.round(innerWidth * 0.7);
+    panel.style.width = !bmMobile() && bmUi.width ? `${clamp(bmUi.width, 320, maxW)}px` : '';
+    panel.style.height = bmMobile() && bmUi.height ? `${clamp(bmUi.height, 220, innerHeight - 160)}px` : '';
+    // keep the floating zoom controls and trash can clear of the panel
+    const w = bmUi.open && !bmMobile() ? panel.offsetWidth : 0;
+    $('zoomControls').style.right = bmUi.dock === 'right' && w ? `${w + 12}px` : '';
+    els.trashCan.style.left = bmUi.dock === 'left' && w ? `${w + 12}px` : '';
+    const h = bmUi.open && bmMobile() ? panel.offsetHeight : 0;
+    $('zoomControls').style.bottom = h ? `${h + 12}px` : '';
+    els.trashCan.style.bottom = h ? `${h + 12}px` : '';
+  }
+  function toggleBookmarks(open = !bmUi.open) {
+    bmUi.open = open;
+    saveBmUi();
+    applyBmLayout();
+    if (open) renderBookmarks();
+  }
+
+  function initBookmarks() {
+    const panel = $('bmPanel');
+    $('bookmarksBtn').addEventListener('click', () => toggleBookmarks());
+    $('bmClose').addEventListener('click', () => toggleBookmarks(false));
+    $('bmAddLink').addEventListener('click', bmAddLink);
+    document.querySelectorAll('[data-bm-view]').forEach((b) =>
+      b.addEventListener('click', () => {
+        bmUi.view = b.dataset.bmView;
+        saveBmUi();
+        renderBookmarks();
+      })
+    );
+    let st = 0;
+    $('bmSearch').addEventListener('input', (e) => {
+      clearTimeout(st);
+      st = setTimeout(async () => {
+        bmQuery = e.target.value.trim().toLowerCase();
+        searchQuery = bmQuery;
+        $('searchNotesInput').value = e.target.value.trim();
+        renderNotes();
+        await bmSearchNotes();
+        renderBookmarks();
+      }, 140);
+    });
+    $('bmSearch').addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      e.target.value = '';
+      e.target.dispatchEvent(new Event('input'));
+    });
+
+    // clicks inside the panel
+    panel.addEventListener('click', async (e) => {
+      if (bmSuppressClick) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      const t = e.target;
+      const fo = t.closest('[data-bm-open-folder]');
+      if (fo) {
+        bmFolder = fo.dataset.bmOpenFolder;
+        bmRot = 0;
+        bmSel = 0;
+        if (bmQuery) {
+          $('bmSearch').value = '';
+          bmQuery = '';
+          searchQuery = '';
+          $('searchNotesInput').value = '';
+          renderNotes();
+        }
+        return renderBookmarks();
+      }
+      if (t.closest('#bmBack')) {
+        bmFolder = null;
+        bmRot = 0;
+        bmSel = 0;
+        return renderBookmarks();
+      }
+      if (t.closest('#bmDd')) {
+        bmDdOpen = !bmDdOpen;
+        t.closest('.bm-dd').classList.toggle('bm-open', bmDdOpen);
+        return;
+      }
+      const sp = t.closest('[data-bm-spin]');
+      if (sp) {
+        const n = bmFolder ? bookmarks.marks.filter((m) => bmFolderOf(m) === bmFolder).length : bookmarks.folders.length;
+        bmRot = (bmRot + Number(sp.dataset.bmSpin) + n) % n;
+        if (bmFolder) bmSel = bmRot;
+        return renderBookmarks();
+      }
+      const pk = t.closest('[data-bm-pick]');
+      if (pk) {
+        bmSel = Number(pk.dataset.bmPick);
+        bmRot = bmSel;
+        return renderBookmarks();
+      }
+      const go = t.closest('[data-bm-goto]');
+      if (go) {
+        const [b, n] = go.dataset.bmGoto.split('|');
+        return gotoNote(b, n);
+      }
+      const mo = t.closest('[data-bm-more]');
+      if (mo) {
+        e.stopPropagation();
+        return bmItemMenu(mo.dataset.bmMore, mo);
+      }
+      const fm = t.closest('[data-bm-folder-menu]');
+      if (fm) {
+        e.stopPropagation();
+        return bmFolderMenu(fm.dataset.bmFolderMenu, fm);
+      }
+      if (t.closest('#bmAddFolder')) {
+        const wrap = el('span', 'bm-newf');
+        wrap.innerHTML = '<input id="bmNewFolderInput" placeholder="Folder name" maxlength="40" aria-label="New folder name">';
+        t.closest('#bmAddFolder').replaceWith(wrap);
+        const inp = $('bmNewFolderInput');
+        inp.focus({ preventScroll: true });
+        let done = false;
+        const finish = () => !done && ((done = true), bmNewFolder(inp));
+        inp.addEventListener('keydown', (k) => {
+          if (k.key === 'Enter') finish();
+          if (k.key === 'Escape') ((done = true), renderBookmarks());
+        });
+        inp.addEventListener('blur', finish);
+      }
+    });
+    document.addEventListener('pointerdown', (e) => bmMenu && !bmMenu.contains(e.target) && !e.target.closest('[data-bm-more],[data-bm-folder-menu]') && bmCloseMenu(), true);
+    document.addEventListener('keydown', (e) => e.key === 'Escape' && bmCloseMenu());
+
+    // ---- drag bookmarks (mouse: just drag · touch: press and hold, then drag) ----
+    const clearHot = () => document.querySelectorAll('.bm-drop,.bm-note-hot').forEach((x) => x.classList.remove('bm-drop', 'bm-note-hot'));
+    const targetAt = (x, y) => {
+      const t = document.elementFromPoint(x, y);
+      return t && (t.closest('[data-bm-drop-folder]') || t.closest('[data-note-id]') || t.closest('[data-bm-drop-tile]'));
+    };
+    const place = () => {
+      bmDrag.ghost.style.left = `${bmDrag.x}px`;
+      bmDrag.ghost.style.top = `${bmDrag.y}px`;
+      clearHot();
+      const t = targetAt(bmDrag.x, bmDrag.y);
+      if (t && t !== bmDrag.src) t.classList.add(t.dataset.noteId ? 'bm-note-hot' : 'bm-drop');
+    };
+    const begin = () => {
+      const m = bmGet(bmDrag.id);
+      if (!m) return (bmDrag = null);
+      bmDrag.on = true;
+      bmDrag.src.classList.add('bm-ghosting');
+      const g = el('div', 'bm-ghost');
+      g.innerHTML = `${bmFav(m)}<span>${bmEsc(m.title)}</span>`;
+      document.body.appendChild(g);
+      bmDrag.ghost = g;
+      document.body.classList.add('bm-dragging');
+      if (bmFolder) renderBookmarkFolders();
+      place();
+      if (navigator.vibrate) navigator.vibrate(15);
+    };
+    panel.addEventListener('pointerdown', (e) => {
+      const s = e.target.closest('[data-bm-drag]');
+      if (!s || e.button > 0 || e.target.closest('[data-bm-more]')) return;
+      bmDrag = { id: s.dataset.bmDrag, src: s, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse', on: false };
+      if (bmDrag.touch) bmDrag.timer = setTimeout(() => bmDrag && !bmDrag.on && begin(), 280);
+    });
+    document.addEventListener('pointermove', (e) => {
+      if (!bmDrag) return;
+      bmDrag.x = e.clientX;
+      bmDrag.y = e.clientY;
+      const d = Math.hypot(e.clientX - bmDrag.sx, e.clientY - bmDrag.sy);
+      if (!bmDrag.on) {
+        if (bmDrag.touch) {
+          if (d > 8) {
+            clearTimeout(bmDrag.timer);
+            bmDrag = null;
+          }
+          return;
+        }
+        if (d < 6) return;
+        begin();
+        if (!bmDrag) return;
+      }
+      e.preventDefault();
+      place();
+    });
+    document.addEventListener('touchmove', (e) => bmDrag && bmDrag.on && e.preventDefault(), { passive: false });
+    panel.addEventListener('dragstart', (e) => e.target.closest('[data-bm-drag]') && e.preventDefault());
+    const end = () => {
+      if (!bmDrag) return;
+      clearTimeout(bmDrag.timer);
+      const d = bmDrag;
+      bmDrag = null;
+      if (!d.on) return;
+      bmSuppressClick = true;
+      setTimeout(() => (bmSuppressClick = false), 60);
+      const t = targetAt(d.x, d.y);
+      d.ghost.remove();
+      d.src.classList.remove('bm-ghosting');
+      document.body.classList.remove('bm-dragging');
+      clearHot();
+      if (t && t.dataset.bmDropFolder) bmMove(d.id, t.dataset.bmDropFolder);
+      else if (t && t.dataset.noteId) bmAttach(d.id, t.dataset.noteId);
+      else if (t && t.dataset.bmDropTile && t.dataset.bmDropTile !== d.id) bmReorder(d.id, t.dataset.bmDropTile);
+      else renderBookmarks();
+    };
+    document.addEventListener('pointerup', end);
+    document.addEventListener('pointercancel', end);
+    document.addEventListener(
+      'click',
+      (e) => {
+        if (bmSuppressClick) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      },
+      true
+    );
+
+    // ---- resize from the inner edge, move with the ⠿ grip ----
+    const rz = $('bmResize');
+    let rs = null;
+    rz.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      rz.setPointerCapture(e.pointerId);
+      rz.classList.add('bm-on');
+      rs = { x: e.clientX, y: e.clientY, w: panel.offsetWidth, h: panel.offsetHeight };
+    });
+    rz.addEventListener('pointermove', (e) => {
+      if (!rs) return;
+      if (bmMobile()) {
+        bmUi.height = clamp(rs.h - (e.clientY - rs.y), 220, innerHeight - 160);
+        $('bmSizeTag').textContent = `${Math.round(bmUi.height)} px tall`;
+      } else {
+        const dx = e.clientX - rs.x;
+        bmUi.width = clamp(bmUi.dock === 'left' ? rs.w + dx : rs.w - dx, 320, Math.round(innerWidth * 0.7));
+        $('bmSizeTag').textContent = `${Math.round(bmUi.width)} px wide`;
+      }
+      applyBmLayout();
+    });
+    const rsEnd = () => {
+      if (!rs) return;
+      rs = null;
+      rz.classList.remove('bm-on');
+      saveBmUi();
+      scheduleLinks();
+    };
+    rz.addEventListener('pointerup', rsEnd);
+    rz.addEventListener('pointercancel', rsEnd);
+    rz.addEventListener('dblclick', () => {
+      bmUi.width = 0;
+      bmUi.height = 0;
+      saveBmUi();
+      applyBmLayout();
+      showToast('Panel size reset');
+    });
+    rz.addEventListener('keydown', (e) => {
+      const k = { ArrowLeft: 1, ArrowRight: -1 }[e.key];
+      if (!k || bmMobile()) return;
+      e.preventDefault();
+      bmUi.width = clamp(panel.offsetWidth + (bmUi.dock === 'left' ? -k : k) * 24, 320, Math.round(innerWidth * 0.7));
+      saveBmUi();
+      applyBmLayout();
+    });
+    const grip = $('bmGrip');
+    let dk = null;
+    grip.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      dk = { x: e.clientX, on: false, left: bmUi.dock === 'left' };
+    });
+    grip.addEventListener('pointermove', (e) => {
+      if (!dk) return;
+      if (!dk.on && Math.abs(e.clientX - dk.x) < 8) return;
+      dk.on = true;
+      document.body.classList.add('bm-docking');
+      dk.left = e.clientX < innerWidth / 2;
+      $('bmDockL').classList.toggle('bm-hot', dk.left);
+      $('bmDockR').classList.toggle('bm-hot', !dk.left);
+    });
+    const dkEnd = () => {
+      if (!dk) return;
+      const d = dk;
+      dk = null;
+      document.body.classList.remove('bm-docking');
+      if (!d.on) return;
+      const next = d.left ? 'left' : 'right';
+      if (next !== bmUi.dock) showToast(d.left ? 'Bookmarks moved to the left' : 'Bookmarks moved to the right');
+      bmUi.dock = next;
+      saveBmUi();
+      applyBmLayout();
+    };
+    grip.addEventListener('pointerup', dkEnd);
+    grip.addEventListener('pointercancel', dkEnd);
+    addEventListener('resize', applyBmLayout);
+    applyBmLayout();
+    renderBookmarks();
+  }
+
   // ==================== BOOT ====================
   async function boot() {
     cacheElements();
@@ -4122,6 +4970,7 @@
     await loadIndex();
     await checkVersionChange();
     state = await loadState();
+    await loadBookmarks();
     purgeExpiredTrash(state);
     await saveIndex();
     await persistNow();
@@ -4135,13 +4984,14 @@
     initAppShell();
     initSyncUI();
     initV22UI();
+    initBookmarks();
     await Sync.init();
     await ingestQuickNotes();
     showSafetyNotice();
     if (DB.isMemory) showToast('⚠️ Browser storage is blocked — changes will not be kept', null, 6000);
     else if (bootMessage) showToast(bootMessage, null, 4000);
     setTimeout(collectGarbageFiles, 4000);
-    window.__stickyboard = { get state() { return state; }, version: APP_VERSION, syncNow: () => Sync.syncNow(), merge: Sync._merge, get boards() { return boardsIndex; }, gc: () => collectGarbageFiles() }; // handy for debugging & tests
+    window.__stickyboard = { get state() { return state; }, version: APP_VERSION, syncNow: () => Sync.syncNow(), merge: Sync._merge, get boards() { return boardsIndex; }, get bookmarks() { return bookmarks; }, gc: () => collectGarbageFiles() }; // handy for debugging & tests
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

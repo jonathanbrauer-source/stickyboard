@@ -1,4 +1,4 @@
-# StickyBoard Studio v2.2
+# StickyBoard Studio v2.3
 
 Freeform sticky-note whiteboard: free X/Y notes that stack, urgency tags, editable columns, 20-character glance mode, and a file folder on every note.
 One codebase builds three ways: **Chrome extension**, **website**, and **installable phone/desktop app (PWA)**.
@@ -22,6 +22,16 @@ Then open that address on your phone:
 
 It opens full-screen like a normal app and works offline after the first visit.
 You can also just double-click `index.html` from the unzipped web folder to use it in desktop Chrome without hosting.
+
+## New in v2.3
+- **Bookmarks panel (🔖 in the header):** save links, file them into folders, and pin them to notes.
+  - **Folders view** works like a rolodex: folders circle an “All bookmarks” hub. Open one and its bookmarks orbit it, or show as a scrolling list once there are more than 8. **Tiles** and **List** views are there too, and List shows full titles.
+  - The folder bar lists every folder. Inside a folder it becomes a “‹ All folders” link back.
+  - **Drag** a bookmark onto a folder, onto a sticky note (adds the link to the note), or onto another tile to reorder. On a phone, press and hold first.
+  - The panel's **search** looks through your notes on every board and your bookmarks together.
+  - **Resize** the panel by dragging its inner edge; **move** it to the other side with the ⠿ grip.
+  - Bookmarks sync to your private repo as `bookmarks.json`.
+- **Quick note bubble:** pick which board the note goes to (it remembers your last pick), or make a **＋ New board** right there. “Save this page as a bookmark too” adds the link to the note *and* saves a bookmark called “Board name - website” in To sort.
 
 ## New in v2.2
 - **Quick note bubble (Chrome):** clicking the toolbar icon or pressing Alt+Shift+S opens a small note box over the page you're on.

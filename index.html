@@ -72,6 +72,7 @@
         <svg class="absolute left-2.5 w-4 h-4 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
         <input id="searchNotesInput" type="search" placeholder="Search notes" autocomplete="off" aria-label="Search notes" class="w-36 focus:w-52 transition-all pl-8 pr-2 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs sm:text-sm font-semibold placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
       </label>
+      <button id="bookmarksBtn" aria-pressed="false" class="bm-toggle shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Bookmarks: saved links and folders">🔖<span class="hidden xl:inline">Bookmarks</span></button>
     </div>
 
     <!-- Theme + Menu (stay on the first row on phones) -->
@@ -111,7 +112,8 @@
   </header>
 
   <!-- ==================== SCROLLABLE WHITEBOARD WORKSPACE ==================== -->
-  <main id="boardScroller" class="board-scroller relative flex-1 overflow-auto whiteboard-grid">
+  <div id="workArea" class="bm-work relative flex-1 flex min-h-0">
+  <main id="boardScroller" class="board-scroller relative flex-1 min-w-0 overflow-auto whiteboard-grid">
     <div id="whiteboardCanvas" class="relative pb-32">
 
       <!-- EDITABLE COLUMN HEADERS ROW -->
@@ -124,6 +126,31 @@
       <div id="notesLayer" class="relative w-full z-10"></div>
     </div>
   </main>
+
+  <!-- ==================== BOOKMARKS PANEL ==================== -->
+  <aside id="bmPanel" class="bm-panel hidden" aria-label="Bookmarks">
+    <div class="bm-rz" id="bmResize" role="separator" tabindex="0" aria-label="Drag to resize the bookmarks panel"></div><span class="bm-sizetag" id="bmSizeTag"></span>
+    <div class="bm-head">
+      <div class="bm-row">
+        <button class="bm-grip" id="bmGrip" title="Drag to move the panel to the other side" aria-label="Move panel">⠿</button>
+        <h2>Bookmarks</h2><span class="bm-countpill" id="bmCount">0</span>
+        <button class="bm-add" id="bmAddLink" title="Add a link by pasting its address">＋ Link</button>
+        <button class="bm-x" id="bmClose" aria-label="Close bookmarks">✕</button>
+      </div>
+      <div class="bm-search">
+        <input id="bmSearch" type="search" placeholder="🔍 Notes &amp; bookmarks" autocomplete="off" aria-label="Search notes and bookmarks" />
+        <div class="bm-seg" role="group" aria-label="View">
+          <button data-bm-view="folders" aria-pressed="true" title="Folders (rolodex)">◎<span class="bm-lbltxt"> Folders</span></button>
+          <button data-bm-view="tiles" aria-pressed="false" title="Tiles">▦<span class="bm-lbltxt"> Tiles</span></button>
+          <button data-bm-view="list" aria-pressed="false" title="List">☰<span class="bm-lbltxt"> List</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="bm-folders" id="bmFolders"></div>
+    <div class="bm-body" id="bmBody"></div>
+  </aside>
+  </div>
+  <div class="bm-dockzone bm-dl" id="bmDockL">⇤ Dock on left</div><div class="bm-dockzone bm-dr" id="bmDockR">Dock on right ⇥</div>
 
   <!-- ==================== ZOOM CONTROLS ==================== -->
   <div id="zoomControls" class="fixed right-3 safe-bottom-float z-40 flex items-center gap-0.5 p-1 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-700 shadow-lg">
