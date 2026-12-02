@@ -9,7 +9,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.4.2';
+  const APP_VERSION = '2.5.0';
   const LEGACY_STORAGE_KEY = 'stickyboard_studio_v1';
   const IS_EXTENSION = location.protocol === 'chrome-extension:';
   const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -82,6 +82,7 @@
   const SVG = {
     expand: '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/></svg>',
     collapse: '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 12H4"/></svg>',
+    more: '<svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
     edit: '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>',
     clip: '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>',
     plus: '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>',
@@ -932,12 +933,13 @@
       refreshCard(note.id);
     });
 
-    const menuBtn = el('button', 'p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 transition cursor-pointer');
+    const menuBtn = el('button', 'note-more-btn w-8 h-7 flex items-center justify-center rounded-lg bg-black/5 hover:bg-black/15 dark:bg-white/10 dark:hover:bg-white/20 transition cursor-pointer');
     menuBtn.type = 'button';
-    menuBtn.title = 'Note menu: edit, stickers, strings';
+    menuBtn.title = 'More: react, open, connect, trash';
     menuBtn.dataset.menuBtn = '1';
     menuBtn.setAttribute('aria-haspopup', 'menu');
-    menuBtn.innerHTML = SVG.edit;
+    menuBtn.setAttribute('aria-label', 'More options for this note');
+    menuBtn.innerHTML = SVG.more;
     menuBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (menuNoteId === note.id) closeNoteMenu();
@@ -992,16 +994,7 @@
       e.stopPropagation();
       openNoteModal(note.id);
     });
-    const quickUploadBtn = el('button', 'p-1.5 rounded-lg bg-black/5 hover:bg-black/15 dark:bg-white/10 dark:hover:bg-white/20 transition cursor-pointer shrink-0');
-    quickUploadBtn.type = 'button';
-    quickUploadBtn.title = 'Upload file into this note folder';
-    quickUploadBtn.innerHTML = SVG.clip;
-    quickUploadBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      quickUploadTargetNoteId = note.id;
-      $('quickCardFileInput').click();
-    });
-    footer.append(folderBtn, quickUploadBtn);
+    footer.append(folderBtn); // files: open the folder, or drop files onto the note
     content.appendChild(footer);
     inner.appendChild(content);
 
@@ -3272,7 +3265,7 @@
   }
 
   // ==================== NOTE MENU (edit · stickers · strings · trash) ====================
-  const STICKERS = ['⭐', '✅', '❗', '❓', '🔥', '💡', '📌', '📅', '⏰', '💰', '🧾', '📞', '📧', '🏠', '🌿', '🌴', '💧', '🚚', '🔧', '🧹', '🎯', '👀', '👍', '🚧', '🐛', '❤️', '🎉', '✏️'];
+  const STICKERS = ['👀', '🔥', '✅', '👍', '👎'];
   const MAX_STICKERS = 6;
   let menuNoteId = null;
 
@@ -3287,68 +3280,48 @@
       b.addEventListener('click', fn);
       return b;
     };
-    const stickerWrap = el('div', 'px-2 pt-1 pb-2');
-    const renderStickers = () => {
+    // One tap reactions (plus any older stickers on this note, so they can be removed)
+    const reactRow = el('div', 'flex items-center gap-1 p-1');
+    const renderReactions = () => {
       const n = findNote(noteId);
       if (!n) return;
-      const grid = el('div', 'grid grid-cols-7 gap-1');
-      STICKERS.forEach((s) => {
-        const on = n.stickers.includes(s);
-        const b = el('button', `h-9 rounded-lg text-xl leading-none cursor-pointer transition ${on ? 'bg-indigo-100 dark:bg-indigo-900/70 ring-2 ring-indigo-500' : 'hover:bg-slate-100 dark:hover:bg-slate-700'}`, s);
-        b.type = 'button';
-        b.title = on ? 'Remove sticker' : 'Add sticker';
-        b.addEventListener('click', () => {
-          toggleSticker(noteId, s);
-          renderStickers();
-        });
-        grid.appendChild(b);
-      });
-      const custom = el('input', 'mt-1.5 w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500');
-      custom.placeholder = 'Any other emoji… (Enter)';
-      custom.maxLength = 8;
-      custom.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && custom.value.trim()) {
-          toggleSticker(noteId, custom.value.trim());
-          renderStickers();
-        }
-      });
-      const row = [grid, custom];
-      if (n.stickers.length) {
-        const clear = el('button', 'mt-1 text-[11px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer', 'Remove all stickers');
-        clear.type = 'button';
-        clear.addEventListener('click', () => {
-          n.stickers = [];
-          touch(n, 'stickers');
-          changed();
-          refreshCard(noteId);
-          renderStickers();
-        });
-        row.push(clear);
-      }
-      stickerWrap.replaceChildren(el('div', 'px-1 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400', 'Stickers'), ...row);
+      const extra = n.stickers.filter((x) => !STICKERS.includes(x));
+      reactRow.replaceChildren(
+        ...[...STICKERS, ...extra].map((s) => {
+          const on = n.stickers.includes(s);
+          const b = el('button', `react-btn flex-1 h-11 rounded-xl text-2xl leading-none cursor-pointer transition active:scale-90 ${on ? 'bg-indigo-100 dark:bg-indigo-900/70 ring-2 ring-indigo-500' : 'hover:bg-slate-100 dark:hover:bg-slate-700'}`, s);
+          b.type = 'button';
+          b.title = on ? 'Remove' : 'Add to note';
+          b.setAttribute('aria-pressed', String(on));
+          b.addEventListener('click', () => {
+            toggleSticker(noteId, s);
+            renderReactions();
+          });
+          return b;
+        })
+      );
     };
-    renderStickers();
+    renderReactions();
     const strings = linksOf(noteId).length;
     m.replaceChildren(
-      item('✏️  Edit note', () => {
+      reactRow,
+      el('div', 'my-1 border-t border-slate-200 dark:border-slate-700'),
+      item('📝  Open note', () => {
         closeNoteMenu();
         openNoteModal(noteId);
       }),
-      item('🧵  Connect with a string…', () => {
+      item('🧵  Connect to another note', () => {
         closeNoteMenu();
         startConnect(noteId);
       }),
       ...(strings
         ? [
-            item(`✂️  Cut strings (${strings})`, () => {
+            item(`✂️  Cut string${strings === 1 ? '' : 's'} (${strings})`, () => {
               closeNoteMenu();
               removeLinks(linksOf(noteId).map((l) => l.id));
             }),
           ]
         : []),
-      el('div', 'my-1 border-t border-slate-200 dark:border-slate-700'),
-      stickerWrap,
-      el('div', 'my-1 border-t border-slate-200 dark:border-slate-700'),
       item(
         '🗑  Move to Trash',
         () => {
