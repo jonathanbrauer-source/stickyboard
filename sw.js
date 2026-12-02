@@ -1,5 +1,5 @@
 /* StickyBoard offline cache. The build stamps the version, so each release gets a fresh cache. */
-const CACHE = 'stickyboard-2.3.1';
+const CACHE = 'stickyboard-2.4.0';
 const ASSETS = [
   './',
   './index.html',
@@ -54,5 +54,40 @@ self.addEventListener('fetch', (event) => {
           return res;
         })
     )
+  );
+});
+
+// ---- Phone reminders (sent by the GitHub Action in your private notes repo) ----
+self.addEventListener('push', (event) => {
+  let d = {};
+  try {
+    d = event.data ? event.data.json() : {};
+  } catch (_) {
+    d = { body: event.data ? event.data.text() : '' };
+  }
+  event.waitUntil(
+    self.registration.showNotification(d.title || 'StickyBoard', {
+      body: d.body || '',
+      tag: d.tag,
+      icon: './icons/icon-192.png',
+      badge: './icons/favicon-32.png',
+      data: { url: d.url || './' },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || './';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if ('focus' in c) {
+          c.postMessage({ type: 'open-note', url });
+          return c.focus();
+        }
+      }
+      return self.clients.openWindow(url);
+    })
   );
 });

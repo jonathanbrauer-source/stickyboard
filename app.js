@@ -9,7 +9,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.3.1';
+  const APP_VERSION = '2.4.0';
   const LEGACY_STORAGE_KEY = 'stickyboard_studio_v1';
   const IS_EXTENSION = location.protocol === 'chrome-extension:';
   const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -346,7 +346,7 @@
   let saveTimer = null;
   const heldFileIds = new Set(); // attachment blobs kept alive while an Undo is possible
 
-  const FT_FIELDS = ['title', 'body', 'urgency', 'color', 'pos', 'z', 'compact', 'stickers', 'unreviewed'];
+  const FT_FIELDS = ['title', 'body', 'urgency', 'color', 'pos', 'z', 'compact', 'stickers', 'unreviewed', 'due'];
   const timesMap = (obj) => {
     const out = {};
     if (obj && typeof obj === 'object') for (const [k, v] of Object.entries(obj)) if (Number(v) > 0) out[k] = Number(v);
@@ -388,6 +388,8 @@
       compact: !!n.compact,
       stickers: (Array.isArray(n.stickers) ? n.stickers : []).map(String).slice(0, 8),
       unreviewed: !!n.unreviewed,
+      due: n.due && Number(n.due.at) > 0 ? { at: Number(n.due.at), allDay: !!n.due.allDay } : null,
+      autoUrgentFor: Number(n.autoUrgentFor) || 0,
       createdAt: created,
       updatedAt: t0,
       revivedAt: Number(n.revivedAt) || 0,
@@ -956,6 +958,12 @@
     });
 
     content.appendChild(el('h3', 'font-extrabold text-sm leading-snug tracking-tight break-words', note.title || 'Untitled Note'));
+    const due = dueInfo(note);
+    if (due) {
+      const chip = el('span', `due-chip due-${due.tone} self-start inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold`, `📅 ${due.label}`);
+      chip.title = `Due ${formatDueFull(note.due)}`;
+      content.appendChild(chip);
+    }
 
     if (isCompact) {
       const snippetBox = el('div', 'px-2.5 py-1.5 rounded-xl bg-black/5 dark:bg-white/10 font-mono text-xs font-semibold tracking-tight flex items-center justify-between gap-2');
@@ -1307,6 +1315,7 @@
     els.modalCoordsLabel.textContent = `X: ${note.x}px • Y: ${note.y}px • Layer #${note.zIndex}`;
     updateModalSnippetPreview(note.body);
     renderModalPickers(note);
+    renderModalDue(note);
     renderModalAttachments(note);
     els.noteModal.classList.remove('hidden');
     if (isNew) setTimeout(() => els.modalBodyInput.focus(), 60);
@@ -1333,7 +1342,7 @@
     if (note && modalIsNew && !note.title && !note.body.trim() && !note.attachments.length && !note.stickers.length) discardNote(id);
     else refreshCard(id);
     modalIsNew = false;
-    saveState();
+    persistNow(); // save straight away when the editor closes
   }
 
   function revokeModalUrls() {
@@ -2000,13 +2009,14 @@
     const FIELD_KEYS = {
       title: ['title', 'titleAuto'],
       body: ['body'],
-      urgency: ['urgency'],
+      urgency: ['urgency', 'autoUrgentFor'],
       color: ['color'],
       pos: ['x', 'y'],
       z: ['zIndex'],
       compact: ['compact'],
       stickers: ['stickers'],
       unreviewed: ['unreviewed'],
+      due: ['due'],
     };
 
     let cfg = null;
@@ -2287,6 +2297,45 @@
       if (!del.ok && del.status !== 404) throw await httpError(del, 'Cleanup');
     }
 
+    // ---------- other repo files (phone reminders) ----------
+    async function repoGetText(path) {
+      const res = await api(contentsPath(path));
+      if (res.status === 404) return null;
+      if (!res.ok) throw await httpError(res, 'Download');
+      const info = await res.json();
+      let text;
+      if (info.encoding === 'base64' && info.content) text = b64ToText(info.content);
+      else {
+        const blobRes = await api(`/repos/${enc(cfg.owner)}/${enc(cfg.repo)}/git/blobs/${info.sha}`);
+        if (!blobRes.ok) throw await httpError(blobRes, 'Download');
+        text = b64ToText((await blobRes.json()).content);
+      }
+      return { text, sha: info.sha };
+    }
+    /** Create or replace a text file. Returns the HTTP status (200/201 = saved). */
+    async function repoPutText(path, text, message) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const cur = await repoGetText(path);
+        if (cur && cur.text === text) return 200;
+        const res = await api(contentsPath(path), { method: 'PUT', body: { message, content: textToB64(text), ...(cur ? { sha: cur.sha } : {}) } });
+        if (res.status === 409) continue;
+        return res.status;
+      }
+      return 409;
+    }
+    /** Read-modify-write a JSON file (fn gets the current object or null and returns the new one). */
+    async function repoEditJson(path, fn, message) {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const cur = await repoGetText(path);
+        const next = fn(cur ? JSON.parse(cur.text) : null);
+        const res = await api(contentsPath(path), { method: 'PUT', body: { message, content: textToB64(JSON.stringify(next, null, 1)), ...(cur ? { sha: cur.sha } : {}) } });
+        if (res.status === 409 || res.status === 422) continue;
+        if (!res.ok) throw await httpError(res, 'Save');
+        return next;
+      }
+      throw Object.assign(new SyncError('GitHub was busy — try again in a moment.'), { transient: true });
+    }
+
     // ---------- board contexts ----------
     function liveCtx() {
       const epoch = boardEpoch;
@@ -2328,6 +2377,7 @@
       Object.assign(state, m);
       state.maxZ = state.notes.reduce((mx, n) => Math.max(mx, n.zIndex || 0), 0);
       saveState();
+      setTimeout(checkDueDates, 0);
       if (columnsChanged) renderColumns();
       renderNotes();
       refreshOpenModal();
@@ -2732,6 +2782,9 @@
       AUTO_DOWNLOAD_MAX,
       _merge: mergeBoards,
       _mergeIndex: mergeIndex,
+      repoGetText: (p) => repoGetText(p),
+      repoPutText: (p, t, m) => repoPutText(p, t, m),
+      repoEditJson: (p, f, m) => repoEditJson(p, f, m),
       _apply: (m) => applyShared(m),
     };
   })();
@@ -3601,7 +3654,7 @@
     const writeNote = (n) => {
       const u = URGENCY_CONFIG[n.urgency] || URGENCY_CONFIG.normal;
       out.push(`### ${u.emoji} ${n.title || 'Untitled Note'}${n.stickers && n.stickers.length ? '  ' + n.stickers.join(' ') : ''}`);
-      out.push(`_${u.label.charAt(0)}${u.label.slice(1).toLowerCase()} · ${(NOTE_COLORS[n.color] || {}).name || n.color} · created ${new Date(n.createdAt).toLocaleDateString()}_`, '');
+      out.push(`_${u.label.charAt(0)}${u.label.slice(1).toLowerCase()} · ${(NOTE_COLORS[n.color] || {}).name || n.color} · created ${new Date(n.createdAt).toLocaleDateString()}${n.due ? ` · 📅 due ${formatDueFull(n.due)}` : ''}_`, '');
       if (n.body.trim()) out.push(n.body.trim(), '');
       if (n.attachments.length) {
         out.push('**Files:**');
@@ -4177,6 +4230,7 @@
       updateModalSnippetPreview(note.body);
     }
     renderModalPickers(note);
+    if (document.activeElement !== $('modalDueDate') && document.activeElement !== $('modalDueTime')) renderModalDue(note);
     renderModalAttachments(note);
   }
 
@@ -4979,6 +5033,323 @@
     renderBookmarks();
   }
 
+  // ==================== DUE DATES (turn Urgent within 3 days · phone reminders) ====================
+  const DAY_MS = 864e5;
+  const DUE_URGENT_DAYS = 3;
+  const ALL_DAY_HOUR = 9; // all-day due dates remind at 9:00 AM local time
+  const startOfDay = (t) => {
+    const d = new Date(t);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  };
+  const dayDiff = (at, now = Date.now()) => Math.round((startOfDay(at) - startOfDay(now)) / DAY_MS);
+  const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  function formatDueFull(due) {
+    const d = new Date(due.at);
+    const date = d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+    return due.allDay ? date : `${date}, ${fmtTime(due.at)}`;
+  }
+  /** Label + colour for a note's due date, or null. */
+  function dueInfo(note, now = Date.now()) {
+    if (!note.due) return null;
+    const { at, allDay } = note.due;
+    const dd = dayDiff(at, now);
+    const late = allDay ? dd < 0 : at < now;
+    const time = allDay ? '' : ` ${fmtTime(at)}`;
+    let label;
+    if (late) {
+      const days = Math.max(1, -dd);
+      label = !allDay && dd === 0 ? `Overdue (was${time})` : `Overdue ${days} day${days === 1 ? '' : 's'}`;
+    } else if (dd === 0) label = `Due today${time}`;
+    else if (dd === 1) label = `Due tomorrow${time}`;
+    else if (dd < 7) label = `Due ${new Date(at).toLocaleDateString([], { weekday: 'short' })}${time} · ${dd} days`;
+    else label = `Due ${new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' })}${time}`;
+    return { label, tone: late ? 'late' : dueSoon(note, now) ? 'soon' : 'later', late };
+  }
+  const dueSoon = (note, now = Date.now()) => !!note.due && (note.due.allDay ? dayDiff(note.due.at, now) <= DUE_URGENT_DAYS : note.due.at - now <= DUE_URGENT_DAYS * DAY_MS);
+
+  /** Notes due within 3 days (or overdue) turn Urgent — once per due date, so a manual change afterwards sticks. */
+  function applyDueUrgency(notes = state.notes, now = Date.now()) {
+    const hit = [];
+    for (const n of notes) {
+      if (!dueSoon(n, now) || n.autoUrgentFor === n.due.at) continue;
+      n.autoUrgentFor = n.due.at;
+      if (n.urgency !== 'urgent') {
+        n.urgency = 'urgent';
+        hit.push(n);
+      }
+      touch(n, 'urgency');
+    }
+    return hit;
+  }
+  function checkDueDates() {
+    if (!state) return;
+    const before = state.notes.filter((n) => n.urgency === 'urgent').length;
+    const touched = state.notes.filter((n) => dueSoon(n) && n.autoUrgentFor !== n.due.at).map((n) => n.id);
+    if (!touched.length) return;
+    const hit = applyDueUrgency();
+    changed();
+    touched.forEach(refreshCard);
+    if (activeModalNoteId && touched.includes(activeModalNoteId)) renderModalPickers(findNote(activeModalNoteId));
+    if (hit.length && state.notes.filter((n) => n.urgency === 'urgent').length > before)
+      showToast(hit.length === 1 ? `🔴 “${hit[0].title || 'A note'}” is due soon — marked Urgent` : `🔴 ${hit.length} notes are due soon — marked Urgent`);
+  }
+
+  const pad2 = (v) => String(v).padStart(2, '0');
+  const toDateInput = (t) => {
+    const d = new Date(t);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  };
+  function renderModalDue(note) {
+    $('modalDueDate').value = note.due ? toDateInput(note.due.at) : '';
+    $('modalDueTime').value = note.due && !note.due.allDay ? `${pad2(new Date(note.due.at).getHours())}:${pad2(new Date(note.due.at).getMinutes())}` : '';
+    $('modalDueClear').classList.toggle('hidden', !note.due);
+    $('modalDueTime').disabled = !note.due;
+    const info = dueInfo(note);
+    $('modalDueStatus').textContent = info ? info.label : 'No due date';
+    $('modalDueStatus').className = `due-chip due-${info ? info.tone : 'none'} inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold`;
+  }
+  function setNoteDue(note, dateStr, timeStr) {
+    let due = null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || '');
+    if (m) {
+      const t = /^(\d{1,2}):(\d{2})$/.exec(timeStr || '');
+      const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), t ? Number(t[1]) : ALL_DAY_HOUR, t ? Number(t[2]) : 0, 0, 0);
+      due = { at: d.getTime(), allDay: !t };
+    }
+    if (JSON.stringify(due) === JSON.stringify(note.due)) return;
+    note.due = due;
+    touch(note, 'due');
+    applyDueUrgency([note]);
+    changed();
+    refreshCard(note.id);
+    renderModalPickers(note);
+    renderModalDue(note);
+  }
+  function initDueDates() {
+    const onChange = () => {
+      const note = activeModalNoteId && findNote(activeModalNoteId);
+      if (note) setNoteDue(note, $('modalDueDate').value, $('modalDueTime').value);
+    };
+    $('modalDueDate').addEventListener('change', onChange);
+    $('modalDueTime').addEventListener('change', onChange);
+    $('modalDueClear').addEventListener('click', () => {
+      const note = activeModalNoteId && findNote(activeModalNoteId);
+      if (note) setNoteDue(note, '', '');
+    });
+    document.querySelectorAll('[data-due-quick]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const note = activeModalNoteId && findNote(activeModalNoteId);
+        if (!note) return;
+        const d = new Date();
+        d.setDate(d.getDate() + Number(b.dataset.dueQuick));
+        setNoteDue(note, toDateInput(d.getTime()), note.due && !note.due.allDay ? $('modalDueTime').value : '');
+      })
+    );
+    checkDueDates();
+    setInterval(() => {
+      checkDueDates();
+      // labels like "Due tomorrow" roll over at midnight
+      state.notes.filter((n) => n.due).forEach((n) => refreshCard(n.id));
+    }, 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkDueDates());
+  }
+
+  // ==================== PHONE REMINDERS (web push sent by your private repo) ====================
+  /*
+   * push.json (written here): { vapid: {publicKey, privateKey, subject}, appUrl, timeZone, subscriptions: [...], test }
+   * push-sent.json (written by the GitHub Action): what was already sent + when it last ran.
+   * The Action (.github/workflows/stickyboard-reminders.yml + .github/stickyboard/reminders.mjs) runs every 30 min.
+   */
+  const PUSH_FILE = 'push.json';
+  const PUSH_SENT_FILE = 'push-sent.json';
+  const WORKFLOW_FILE = '.github/workflows/stickyboard-reminders.yml';
+  const SCRIPT_FILE = '.github/stickyboard/reminders.mjs';
+  const pushSupported = () => !IS_EXTENSION && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const fromB64url = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+  const appUrlBase = () => `${location.origin}${location.pathname.replace(/index\.html$/, '')}`;
+
+  async function makeVapidKeys() {
+    const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+    const pub = new Uint8Array(65);
+    pub[0] = 4;
+    pub.set(fromB64url(jwk.x), 1);
+    pub.set(fromB64url(jwk.y), 33);
+    return { publicKey: b64url(pub), privateKey: jwk.d, subject: appUrlBase() };
+  }
+
+  async function currentSubscription() {
+    if (!pushSupported()) return null;
+    const reg = await navigator.serviceWorker.getRegistration();
+    return reg ? reg.pushManager.getSubscription() : null;
+  }
+
+  let remindersBusy = false;
+  async function renderRemindersModal() {
+    const status = $('remindersStatus');
+    const help = $('remindersHelp');
+    const on = $('remindersOnBtn');
+    const off = $('remindersOffBtn');
+    const test = $('remindersTestBtn');
+    [on, off, test].forEach((b) => b.classList.add('hidden'));
+    help.textContent = '';
+    if (IS_EXTENSION) {
+      status.textContent = 'Reminders go to the StickyBoard app on your iPhone.';
+      help.textContent = 'On your iPhone, open StickyBoard from its Home Screen icon, then ⋮ → 🔔 Phone reminders → Turn on. Due dates you set here are included automatically once sync is on.';
+      return;
+    }
+    if (IS_IOS && !IS_STANDALONE) {
+      status.textContent = 'Open StickyBoard from your Home Screen icon to turn on reminders.';
+      help.textContent = 'iPhone only allows notifications for apps added to the Home Screen: in Safari tap Share → Add to Home Screen, open that icon, then come back here.';
+      return;
+    }
+    if (!pushSupported()) {
+      status.textContent = 'This browser can’t receive push notifications.';
+      return;
+    }
+    if (!Sync.isOn()) {
+      status.textContent = 'Turn on sync first.';
+      help.textContent = 'Reminders are sent by your private notes repo on GitHub, so this device needs to be connected (⋮ → ☁️ Sync Across Devices).';
+      return;
+    }
+    const sub = await currentSubscription().catch(() => null);
+    if (Notification.permission === 'denied') {
+      status.textContent = 'Notifications are blocked for StickyBoard.';
+      help.textContent = IS_IOS ? 'Turn them on in iPhone Settings → Notifications → StickyBoard, then try again.' : 'Allow notifications for this site in the browser’s site settings, then try again.';
+    } else if (sub) {
+      status.textContent = '✅ Reminders are on for this device.';
+      off.classList.remove('hidden');
+      test.classList.remove('hidden');
+      help.textContent = 'You’ll get a notification 3 days before a note is due and when it’s due (9:00 AM for all-day dates). Your repo checks every 30 minutes, so a reminder can arrive up to about half an hour late.';
+      Sync.repoGetText(PUSH_SENT_FILE)
+        .then((r) => {
+          const info = r && JSON.parse(r.text);
+          if (info && info.lastRun) help.textContent += ` Reminder checker last ran ${new Date(info.lastRun).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.`;
+        })
+        .catch(() => {});
+    } else {
+      status.textContent = 'Reminders are off on this device.';
+      on.classList.remove('hidden');
+      help.textContent = 'Get a notification 3 days before a note is due and when it’s due.';
+    }
+  }
+
+  function workflowHelp(status) {
+    return status === 403 || status === 404
+      ? 'Almost there: your GitHub access code needs one more permission so StickyBoard can install the reminder checker in your notes repo. On github.com: your photo → Settings → Developer settings → Personal access tokens → Fine-grained tokens → your StickyBoard token → Edit → Repository permissions → Workflows: “Read and write” → Update. Then tap Turn on again. (Only needed once, from any device.)'
+      : `Couldn’t install the reminder checker (GitHub said ${status}). Try again in a moment.`;
+  }
+
+  async function installReminderChecker() {
+    const [yml, js] = await Promise.all(['push/reminders.yml', 'push/reminders.mjs'].map((f) => fetch(f, { cache: 'no-store' }).then((r) => (r.ok ? r.text() : Promise.reject(new Error(f))))));
+    const a = await Sync.repoPutText(SCRIPT_FILE, js, 'StickyBoard: reminder checker script');
+    if (a >= 300) return a;
+    return Sync.repoPutText(WORKFLOW_FILE, yml, 'StickyBoard: reminder checker (runs every 30 min)');
+  }
+
+  async function turnOnReminders() {
+    if (remindersBusy) return;
+    remindersBusy = true;
+    const status = $('remindersStatus');
+    try {
+      const perm = await Notification.requestPermission(); // must come straight from the tap on iPhone
+      if (perm !== 'granted') return renderRemindersModal();
+      status.textContent = 'Setting up…';
+      const reg = await navigator.serviceWorker.ready;
+      let vapid = null;
+      const existing = await Sync.repoGetText(PUSH_FILE);
+      if (existing) vapid = (JSON.parse(existing.text) || {}).vapid || null;
+      if (!vapid) vapid = await makeVapidKeys();
+      let sub = await reg.pushManager.getSubscription();
+      const key = sub && sub.options && sub.options.applicationServerKey ? b64url(new Uint8Array(sub.options.applicationServerKey)) : null;
+      if (sub && key && key !== vapid.publicKey) {
+        await sub.unsubscribe();
+        sub = null;
+      }
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64url(vapid.publicKey) });
+      const json = sub.toJSON();
+      const device = (Sync.info() && Sync.info().device) || defaultDeviceName();
+      await Sync.repoEditJson(
+        PUSH_FILE,
+        (cur) => {
+          const c = cur && typeof cur === 'object' ? cur : {};
+          const subs = (Array.isArray(c.subscriptions) ? c.subscriptions : []).filter((x) => x.endpoint !== json.endpoint);
+          subs.push({ endpoint: json.endpoint, keys: json.keys, device, addedAt: Date.now() });
+          return { format: 'stickyboard-push', version: 1, ...c, vapid: c.vapid || vapid, appUrl: appUrlBase(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, subscriptions: subs, test: { requestedAt: Date.now(), endpoint: json.endpoint } };
+        },
+        `StickyBoard: reminders on for ${device}`
+      );
+      const installed = await installReminderChecker();
+      await renderRemindersModal();
+      if (installed >= 300) {
+        $('remindersHelp').textContent = workflowHelp(installed);
+        $('remindersOnBtn').classList.remove('hidden');
+        $('remindersOnBtn').textContent = 'Turn on again';
+      } else showToast('🔔 Reminders on — a test notification is on its way (about a minute)', null, 5000);
+    } catch (err) {
+      console.warn('Reminders setup failed', err);
+      status.textContent = 'Couldn’t turn on reminders.';
+      $('remindersHelp').textContent = err && err.message ? err.message : String(err);
+    } finally {
+      remindersBusy = false;
+    }
+  }
+
+  async function turnOffReminders() {
+    const sub = await currentSubscription().catch(() => null);
+    if (sub) {
+      const endpoint = sub.endpoint;
+      await sub.unsubscribe().catch(() => {});
+      await Sync.repoEditJson(
+        PUSH_FILE,
+        (cur) => ({ ...(cur || {}), subscriptions: ((cur && cur.subscriptions) || []).filter((x) => x.endpoint !== endpoint) }),
+        'StickyBoard: reminders off for a device'
+      ).catch((err) => console.warn(err));
+    }
+    renderRemindersModal();
+    showToast('Reminders turned off on this device');
+  }
+
+  async function sendTestReminder() {
+    const sub = await currentSubscription().catch(() => null);
+    if (!sub) return renderRemindersModal();
+    await Sync.repoEditJson(PUSH_FILE, (cur) => ({ ...(cur || {}), test: { requestedAt: Date.now(), endpoint: sub.endpoint } }), 'StickyBoard: test reminder');
+    showToast('🔔 Test sent — it should arrive in about a minute', null, 5000);
+  }
+
+  /** ?board=…&note=… (from a tapped notification) → open that note. */
+  function openNoteFromUrl(href) {
+    let u;
+    try {
+      u = new URL(href, location.href);
+    } catch (_) {
+      return;
+    }
+    const note = u.searchParams.get('note');
+    if (!note) return;
+    history.replaceState(null, '', location.pathname);
+    gotoNote(u.searchParams.get('board') || boardsIndex.activeId, note).then(() => findNote(note) && openNoteModal(note));
+  }
+
+  function initReminders() {
+    const modal = $('remindersModal');
+    const open = () => {
+      els.boardMenuDropdown.classList.add('hidden');
+      modal.classList.remove('hidden');
+      renderRemindersModal();
+    };
+    $('remindersMenuBtn').addEventListener('click', open);
+    $('closeRemindersBtn').addEventListener('click', () => modal.classList.add('hidden'));
+    modal.addEventListener('click', (e) => e.target === modal && modal.classList.add('hidden'));
+    $('remindersOnBtn').addEventListener('click', turnOnReminders);
+    $('remindersOffBtn').addEventListener('click', turnOffReminders);
+    $('remindersTestBtn').addEventListener('click', sendTestReminder);
+    if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => e.data && e.data.type === 'open-note' && openNoteFromUrl(e.data.url));
+    if (new URLSearchParams(location.search).get('note')) setTimeout(() => openNoteFromUrl(location.href), 300);
+  }
+
   // ==================== BOOT ====================
   async function boot() {
     cacheElements();
@@ -5001,6 +5372,8 @@
     initSyncUI();
     initV22UI();
     initBookmarks();
+    initDueDates();
+    initReminders();
     await Sync.init();
     await ingestQuickNotes();
     showSafetyNotice();

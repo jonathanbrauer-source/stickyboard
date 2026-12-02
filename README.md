@@ -1,4 +1,4 @@
-# StickyBoard Studio v2.3
+# StickyBoard Studio v2.4
 
 Freeform sticky-note whiteboard: free X/Y notes that stack, urgency tags, editable columns, 20-character glance mode, and a file folder on every note.
 One codebase builds three ways: **Chrome extension**, **website**, and **installable phone/desktop app (PWA)**.
@@ -22,6 +22,10 @@ Then open that address on your phone:
 
 It opens full-screen like a normal app and works offline after the first visit.
 You can also just double-click `index.html` from the unzipped web folder to use it in desktop Chrome without hosting.
+
+## New in v2.4
+- **Due dates:** open a note and set a due date, with an optional time, or tap Today / Tomorrow / +1 week. Cards show 📅 *Due tomorrow*, *Due Fri · 3 days* or *Overdue*. Within 3 days of the due date the note turns 🔴 Urgent by itself. If you change it back, it stays how you set it.
+- **Phone reminders (iPhone app):** ⋮ → 🔔 Phone Reminders → Turn on reminders. You get a notification 3 days before a note is due and when it's due (9:00 AM for all-day dates). Tapping it opens the note. Your private notes repo sends them with a free GitHub Action that checks every 30 minutes.
 
 ## New in v2.3
 - **Bookmarks panel (🔖 in the header):** save links, file them into folders, and pin them to notes.
