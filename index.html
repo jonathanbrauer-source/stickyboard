@@ -20,10 +20,10 @@
 <body class="h-dvh w-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-200">
 
   <!-- ==================== TOP CONTROL BAR ==================== -->
-  <header class="safe-top safe-x z-50 flex flex-wrap items-center gap-x-2 gap-y-2 pb-2.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-sm">
+  <header class="safe-top safe-x z-50 flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-2 pb-2.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-sm">
 
     <!-- Brand & Quick Stats -->
-    <div class="order-1 flex items-center gap-2.5 min-w-0">
+    <div class="order-1 flex items-center gap-2.5 min-w-0 sm:shrink-0">
       <div class="w-9 h-9 shrink-0 rounded-xl bg-gradient-to-br from-amber-400 via-orange-500 to-rose-500 flex items-center justify-center text-white shadow-md">
         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -39,7 +39,7 @@
     </div>
 
     <!-- Tools: own scrollable row on phones, inline on larger screens -->
-    <div id="toolbarRow" class="order-3 sm:order-2 w-full sm:w-auto sm:ml-auto flex flex-nowrap items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
+    <div id="toolbarRow" class="order-3 sm:order-2 w-full sm:w-auto sm:min-w-0 sm:ml-auto flex flex-nowrap items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
 
       <select id="boardSelector" title="Switch board" aria-label="Board" class="shrink-0 max-w-[10rem] pl-2.5 pr-7 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-bold border-0 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"></select>
       <button id="addBoardBtn" class="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Make a new, empty board">+ Board</button>
@@ -51,12 +51,12 @@
 
       <button id="addColumnBtn" class="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Add subject column header">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7" /></svg>
-        <span class="hidden xl:inline">Column</span>
+        <span class="hidden min-[1500px]:inline">Column</span>
       </button>
 
       <button id="toggleAllViewBtn" class="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Switch all notes between 20-char glance and expanded text">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" /></svg>
-        <span id="toggleAllViewLabel" class="hidden xl:inline">Glance</span>
+        <span id="toggleAllViewLabel" class="hidden min-[1500px]:inline">Glance</span>
       </button>
 
       <!-- Urgency Filter Pill Bar -->
@@ -72,11 +72,11 @@
         <svg class="absolute left-2.5 w-4 h-4 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
         <input id="searchNotesInput" type="search" placeholder="Search notes" autocomplete="off" aria-label="Search notes" class="w-36 focus:w-52 transition-all pl-8 pr-2 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs sm:text-sm font-semibold placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
       </label>
-      <button id="bookmarksBtn" aria-pressed="false" class="bm-toggle shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Bookmarks: saved links and folders">🔖<span class="hidden xl:inline">Bookmarks</span></button>
+      <button id="bookmarksBtn" aria-pressed="false" class="bm-toggle shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Bookmarks: saved links and folders">🔖<span class="hidden min-[1200px]:inline">Bookmarks</span></button>
     </div>
 
     <!-- Theme + Menu (stay on the first row on phones) -->
-    <div class="order-2 sm:order-3 ml-auto sm:ml-0 flex items-center gap-1.5 sm:gap-2">
+    <div class="order-2 sm:order-3 ml-auto sm:ml-0 shrink-0 flex items-center gap-1.5 sm:gap-2">
       <button id="syncStatusBtn" class="relative p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer" title="Sync is off">
         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" /></svg>
         <span id="syncDot" class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-slate-900 bg-slate-300 dark:bg-slate-600"></span>

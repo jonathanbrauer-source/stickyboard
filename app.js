@@ -9,7 +9,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.3.0';
+  const APP_VERSION = '2.3.1';
   const LEGACY_STORAGE_KEY = 'stickyboard_studio_v1';
   const IS_EXTENSION = location.protocol === 'chrome-extension:';
   const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -1779,7 +1779,23 @@
     $('boardMenuBtn').addEventListener('click', (e) => {
       e.stopPropagation();
       menu.classList.toggle('hidden');
+      if (!menu.classList.contains('hidden')) placeMenu();
     });
+    // Keep the menu fully on screen whichever side of the header the button ends up on
+    function placeMenu() {
+      menu.style.left = '';
+      menu.style.right = '';
+      menu.style.maxHeight = '';
+      const r = menu.getBoundingClientRect();
+      if (r.left < 8) {
+        menu.style.right = 'auto';
+        menu.style.left = '0';
+      } else if (r.right > innerWidth - 8) {
+        menu.style.right = '0';
+      }
+      menu.style.maxHeight = `${Math.max(200, innerHeight - menu.getBoundingClientRect().top - 12)}px`;
+    }
+    window.addEventListener('resize', () => !menu.classList.contains('hidden') && placeMenu());
     window.addEventListener('click', (e) => {
       if (!menu.contains(e.target)) menu.classList.add('hidden');
     });
