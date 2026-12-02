@@ -9,7 +9,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.4.1';
+  const APP_VERSION = '2.4.2';
   const LEGACY_STORAGE_KEY = 'stickyboard_studio_v1';
   const IS_EXTENSION = location.protocol === 'chrome-extension:';
   const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -5222,7 +5222,7 @@
       status.textContent = '✅ Reminders are on for this device.';
       off.classList.remove('hidden');
       test.classList.remove('hidden');
-      help.textContent = 'You’ll get a notification 3 days before a note is due and when it’s due (9:00 AM for all-day dates). Your repo checks every 30 minutes, so a reminder can arrive up to about half an hour late.';
+      help.textContent = 'You’ll get a notification 3 days before a note is due and when it’s due (9:00 AM for all-day dates). Your repo checks every 30 minutes from 6 AM to midnight, so a reminder can arrive up to about half an hour late (anything due overnight comes at about 6 AM).';
       Sync.repoGetText(PUSH_SENT_FILE)
         .then((r) => {
           const info = r && JSON.parse(r.text);

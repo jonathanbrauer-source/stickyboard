@@ -1,10 +1,12 @@
 # StickyBoard phone reminders — installed by the StickyBoard app (⋮ → 🔔 Phone reminders).
-# Every 30 minutes it reads your boards in this private repo and pushes due-date reminders
-# to the devices that turned reminders on. Uses about 1 minute of GitHub Actions time per run.
+# Every 30 minutes from 6 AM to midnight (New York time) it reads your boards in this private repo
+# and pushes due-date reminders to the devices that turned reminders on. No runs overnight:
+# anything due then is sent at 6:07 AM. About 1 minute of GitHub Actions time per run (~1,080 min/month).
 name: StickyBoard reminders
 on:
   schedule:
-    - cron: '7,37 * * * *'
+    - cron: '7,37 6-23 * * *'
+      timezone: 'America/New_York'
   push:
     paths: ['push.json'] # a test or a newly added device gets an answer right away
   workflow_dispatch:

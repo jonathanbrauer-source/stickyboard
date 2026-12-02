@@ -1,5 +1,5 @@
 /* StickyBoard offline cache. The build stamps the version, so each release gets a fresh cache. */
-const CACHE = 'stickyboard-2.4.1';
+const CACHE = 'stickyboard-2.4.2';
 const ASSETS = [
   './',
   './index.html',
