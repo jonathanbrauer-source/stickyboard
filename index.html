@@ -24,6 +24,7 @@
 
     <!-- Brand & Quick Stats -->
     <div class="order-1 flex items-center gap-2.5 min-w-0 sm:shrink-0">
+      <button id="drawerBtn" class="sb-drawer-btn p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 cursor-pointer" aria-label="Boards" title="Boards">☰</button>
       <div class="w-9 h-9 shrink-0 rounded-xl bg-gradient-to-br from-amber-400 via-orange-500 to-rose-500 flex items-center justify-center text-white shadow-md">
         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -31,7 +32,8 @@
       </div>
       <div class="min-w-0">
         <div class="flex items-center gap-2">
-          <h1 class="text-base sm:text-lg font-extrabold tracking-tight leading-none">StickyBoard</h1>
+          <h1 class="sb-brand text-base sm:text-lg font-extrabold tracking-tight leading-none">StickyBoard</h1>
+          <span id="curBoardName" class="sb-curname text-base font-extrabold truncate"></span>
           <span id="noteCountBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 whitespace-nowrap">0 notes</span>
         </div>
         <p class="hidden 2xl:block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Free X/Y positioning • Stackable • 20-char glance snippets • Folder uploads</p>
@@ -41,12 +43,11 @@
     <!-- Tools: own scrollable row on phones, inline on larger screens -->
     <div id="toolbarRow" class="order-3 sm:order-2 w-full sm:w-auto sm:min-w-0 sm:ml-auto flex flex-nowrap items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
 
-      <select id="boardSelector" title="Switch board" aria-label="Board" class="shrink-0 max-w-[10rem] pl-2.5 pr-7 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-bold border-0 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"></select>
-      <button id="addBoardBtn" class="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Make a new, empty board">+ Board</button>
 
       <button id="addNoteBtn" class="shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>
         <span>New<span class="hidden min-[430px]:inline"> Note</span></span>
+        <span class="sb-kbd sb-kbd-hint" data-kbd-for="note"></span>
       </button>
 
       <button id="addColumnBtn" class="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Add subject column header">
@@ -54,13 +55,15 @@
         <span class="hidden min-[1500px]:inline">Column</span>
       </button>
 
+      <button id="editBoardBtn" aria-pressed="false" class="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Edit the board's columns, rows and text (notes lock while you edit)">✎<span class="hidden min-[1200px]:inline">Edit board</span><span class="sb-kbd sb-kbd-hint" data-kbd-for="edit"></span></button>
+
       <button id="toggleAllViewBtn" class="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Switch all notes between 20-char glance and expanded text">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" /></svg>
         <span id="toggleAllViewLabel" class="hidden min-[1500px]:inline">Glance</span>
       </button>
 
       <!-- Urgency Filter Pill Bar -->
-      <div class="shrink-0 flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200/70 dark:border-slate-700/70">
+      <div id="filterBar" class="shrink-0 flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200/70 dark:border-slate-700/70">
         <button data-filter="all" class="filter-btn px-2.5 py-1 rounded-lg text-xs transition cursor-pointer" title="Show all notes">All</button>
         <button data-filter="urgent" class="filter-btn px-2 py-1 rounded-lg text-xs transition cursor-pointer" title="Only Urgent">🔴</button>
         <button data-filter="soon" class="filter-btn px-2 py-1 rounded-lg text-xs transition cursor-pointer" title="Only Soon">🟡</button>
@@ -81,19 +84,28 @@
         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" /></svg>
         <span id="syncDot" class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-slate-900 bg-slate-300 dark:bg-slate-600"></span>
       </button>
-      <button id="themeToggleBtn" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-amber-300 transition cursor-pointer" title="Toggle light / dark board">
-        <svg class="w-5 h-5 hidden dark:block" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" /></svg>
-        <svg class="w-5 h-5 block dark:hidden" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" /></svg>
-      </button>
+
 
       <div class="relative">
         <button id="boardMenuBtn" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer" title="Board options">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z" /></svg>
         </button>
         <div id="boardMenuDropdown" class="hidden absolute right-0 mt-2 w-64 max-h-[75vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-800 shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 z-50">
-          <button id="syncMenuBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">☁️ Sync Across Devices</button>
+          <div class="sb-phone-only">
+            <button id="mSearchBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">🔍 Search notes &amp; bookmarks</button>
+            <button id="mEditBoardBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">✎ Edit board</button>
+            <button id="mAddColumnBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">▥ Add a column</button>
+            <button id="mBookmarksBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">🔖 Bookmarks</button>
+            <div class="flex items-center gap-1 px-3 py-2" aria-label="Show only">
+              <button data-filter="all" class="filter-btn flex-1 py-1.5 rounded-lg text-xs font-bold cursor-pointer">All</button><button data-filter="urgent" class="filter-btn flex-1 py-1.5 rounded-lg cursor-pointer">🔴</button><button data-filter="soon" class="filter-btn flex-1 py-1.5 rounded-lg cursor-pointer">🟡</button><button data-filter="normal" class="filter-btn flex-1 py-1.5 rounded-lg cursor-pointer">🟢</button><button data-filter="info" class="filter-btn flex-1 py-1.5 rounded-lg cursor-pointer">🔵</button>
+            </div>
+            <div class="my-1 border-t border-slate-200 dark:border-slate-700"></div>
+          </div>
+          <label class="sb-dark-row flex items-center gap-2 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" title="Switch between the light and dark board">🌙 Dark mode<span class="flex-1"></span><span class="sb-switch"><input id="themeToggleBtn" type="checkbox" aria-label="Dark mode" /><span></span></span></label>
+          <button id="settingsMenuBtn" class="w-full flex items-center text-left px-4 py-2.5 text-xs font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 cursor-pointer">⚙️ Settings<span class="flex-1"></span><span class="sb-kbd sb-kbd-hint" data-kbd-for="settings"></span></button>
+          <button id="saveTemplateMenuBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">💾 Save Board as Template…</button>
+          <div class="my-1 border-t border-slate-200 dark:border-slate-700"></div>
           <button id="installAppBtn" class="hidden w-full text-left px-4 py-2.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">📲 Install as App</button>
-          <button id="remindersMenuBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">🔔 Phone Reminders</button>
           <button id="exportMarkdownBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">📝 Download Notes as Markdown</button>
           <button id="trashMenuBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">🗑 Trash (30-day restore)</button>
           <button id="safetyCopiesBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">🛟 Safety Copies</button>
@@ -114,19 +126,81 @@
 
   <!-- ==================== SCROLLABLE WHITEBOARD WORKSPACE ==================== -->
   <div id="workArea" class="bm-work relative flex-1 flex min-h-0">
+  <!-- ==================== BOARDS SIDEBAR ==================== -->
+  <aside id="boardSidebar" class="sb-side" aria-label="Boards">
+    <div class="sb-side-h"><span class="sb-side-t">Boards</span><span class="sb-cnt" id="boardCount"></span><button type="button" class="sb-collapse" id="sidebarCollapseBtn" title="Collapse sidebar" aria-label="Collapse or expand the boards sidebar">«</button></div>
+    <div class="sb-list" id="boardList" role="list"></div>
+    <button type="button" class="sb-newb" id="newBoardBtn" aria-haspopup="menu">＋ New board <span class="sb-kbd sb-kbd-hint" data-kbd-for="board"></span></button>
+  </aside>
   <main id="boardScroller" class="board-scroller relative flex-1 min-w-0 overflow-auto whiteboard-grid">
     <div id="whiteboardCanvas" class="relative pb-32">
 
-      <!-- EDITABLE COLUMN HEADERS ROW -->
-      <div id="columnsHeaderRow" class="sticky top-0 z-30 flex items-stretch gap-3 px-4 pt-3 pb-2 bg-gradient-to-b from-slate-50/95 via-slate-50/80 to-transparent dark:from-slate-950/95 dark:via-slate-950/80 dark:to-transparent pointer-events-none"></div>
-
-      <!-- SUBTLE VERTICAL COLUMN GUIDE LANES -->
-      <div id="columnGuideLanes" class="absolute inset-0 top-16 flex gap-3 px-4 pointer-events-none z-0"></div>
+      <!-- BOARD BACKGROUND: columns, rows, headings, text (locked unless ✎ Edit board) -->
+      <div class="h-16" aria-hidden="true"></div>
+      <div id="bgLayer" class="bg-layer" aria-label="Board background"></div>
 
       <!-- STICKY NOTES LAYER (Free X/Y & Z-Index Stacking) -->
       <div id="notesLayer" class="relative w-full z-10"></div>
     </div>
   </main>
+
+  <div id="sideScrim" class="sb-scrim hidden"></div>
+  <button id="fabNewNote" class="sb-fab" aria-label="New note">＋</button>
+  <div id="nbPopover" class="nb-pop hidden" role="menu" aria-label="New board">
+    <div class="nb-lbl">New board from a template</div>
+    <div id="nbTemplates"></div>
+    <div class="nb-name"><input id="nbNameInput" placeholder="Board name" maxlength="40" aria-label="Board name" /><button type="button" id="nbCreateBtn">Create</button></div>
+    <button type="button" class="nb-foot" id="nbSaveTplBtn">💾 Save this board's layout as a template…</button>
+  </div>
+
+  <!-- ==================== SETTINGS ==================== -->
+  <div id="settingsSheet" class="sb-sheet-scrim hidden" role="dialog" aria-label="Settings">
+    <div class="sb-sheet">
+      <div class="sb-sheet-h"><span class="text-xl">⚙️</span><h2>Settings</h2><button type="button" id="closeSettingsBtn" class="sb-x" aria-label="Close settings">✕</button></div>
+      <div class="sb-sheet-b">
+        <div class="sb-sec sb-open sb-desk-only" id="secKeys">
+          <button type="button" class="sb-head"><span class="sb-tt">⌨️ Shortcuts<small>Synced to the desktop app, website and Chrome extension</small></span><span class="sb-chev">▾</span></button>
+          <div class="sb-body">
+            <div id="shortcutList"></div>
+            <div class="sb-warn" id="shortcutWarn"></div>
+            <button type="button" class="sb-btn sb-btn2" id="resetShortcutsBtn">Reset all to defaults</button>
+            <div class="sb-note">Click a shortcut, then press the keys together: one key like <span class="sb-kbd">N</span>, or a combination like <span class="sb-kbd">Alt</span>+<span class="sb-kbd">W</span> or <span class="sb-kbd">Alt</span>+<span class="sb-kbd">Shift</span>+<span class="sb-kbd">6</span>. <b>✕</b> (or Backspace while recording) leaves it blank, <b>Esc</b> cancels. Single keys only work when you're not typing; combinations with Alt or Ctrl work everywhere.</div>
+          </div>
+        </div>
+        <div class="sb-sec" id="secHelp">
+          <span class="sb-phone-tip">Shortcuts are for keyboards, so they only show on the desktop app and Chrome.</span>
+          <button type="button" class="sb-head"><span class="sb-tt">📘 Instructions<small>Sync across devices · Phone reminders · Chrome extension</small></span><span class="sb-chev">▾</span></button>
+          <div class="sb-body">
+            <div class="sb-sub-sec"><button type="button" class="sb-sub-head">☁️ Sync across devices <span class="sb-pill" id="syncPill"></span></button>
+              <div class="sb-in"><p id="syncStatusText"></p>
+                <ol><li>On each device, open Settings → Instructions → Sync.</li><li>Paste your GitHub access code (Contents: Read and write, only your stickyboard-data repo).</li><li>Tap Connect. If the device already has notes, choose <b>Combine both</b>.</li></ol>
+                <button type="button" class="sb-btn" id="syncMenuBtn">Open sync setup</button></div></div>
+            <div class="sb-sub-sec"><button type="button" class="sb-sub-head">🔔 Phone reminders <span class="sb-pill" id="remPill"></span></button>
+              <div class="sb-in"><p>Reminders arrive 3 days before a note is due and when it's due, between 6 AM and midnight.</p>
+                <ol><li>On your iPhone, open StickyBoard from its Home Screen icon.</li><li>Settings → Instructions → Phone reminders → <b>Turn on</b>, then Allow.</li><li>Send a test to check it works.</li></ol>
+                <button type="button" class="sb-btn" id="remindersMenuBtn">Open phone reminders</button></div></div>
+            <div class="sb-sub-sec"><button type="button" class="sb-sub-head">🧩 Chrome extension</button>
+              <div class="sb-in"><p>To update: unzip the new version over your extension folder, then click ↻ on StickyBoard in chrome://extensions. Each install connects to sync separately. The bubble's shortcut (Alt+Shift+S) is changed at chrome://extensions/shortcuts.</p></div></div>
+          </div>
+        </div>
+        <div class="sb-sec" id="secAbout">
+          <button type="button" class="sb-head"><span class="sb-tt">ℹ️ About</span><span class="sb-chev">▾</span></button>
+          <div class="sb-body"><p id="settingsVersion" class="text-sm"></p></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== EDIT BOARD TOOLBAR ==================== -->
+  <div id="bgEditBar" class="bg-editbar hidden" role="toolbar" aria-label="Edit board">
+    <span class="bg-editbar-lbl">✎ Editing the board — notes are locked</span>
+    <button type="button" data-bg-add="text">＋ Text</button>
+    <button type="button" data-bg-add="heading">＋ Heading</button>
+    <button type="button" data-bg-add="column">＋ Column</button>
+    <button type="button" data-bg-add="row">＋ Row</button>
+    <button type="button" id="bgSaveTemplateBtn">💾 Save as template</button>
+    <button type="button" id="bgDoneBtn" class="bg-done">Done</button>
+  </div>
 
   <!-- ==================== BOOKMARKS PANEL ==================== -->
   <aside id="bmPanel" class="bm-panel hidden" aria-label="Bookmarks">

@@ -9,7 +9,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.5.0';
+  const APP_VERSION = '2.6.0';
   const LEGACY_STORAGE_KEY = 'stickyboard_studio_v1';
   const IS_EXTENSION = location.protocol === 'chrome-extension:';
   const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -19,6 +19,34 @@
   const COL_W = 336;
   const COL_GAP = 12;
   const COL_PAD = 16;
+  const COL_HEAD_H = 52; // column header height; headers sit just above the notes' y=0 line
+  const COL_HEAD_Y = -COL_HEAD_H;
+  const numOr = (v, d) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? d : Number(v));
+  const BG_TYPES = ['text', 'heading', 'row'];
+  function normalizeBgItems(list) {
+    return (Array.isArray(list) ? list : [])
+      .filter((b) => b && BG_TYPES.includes(b.type))
+      .map((b) => ({
+        id: String(b.id || uid('bg')),
+        type: b.type,
+        x: Math.round(numOr(b.x, 40)),
+        y: Math.round(numOr(b.y, 40)),
+        w: Math.round(Math.max(40, numOr(b.w, b.type === 'row' ? 1000 : 260))),
+        h: b.type === 'row' ? Math.round(Math.max(30, numOr(b.h, 160))) : 0,
+        text: String(b.text ?? '').slice(0, 2000),
+      }));
+  }
+  /** Columns are background pieces with a position and size (older boards get the classic side-by-side layout). */
+  const normalizeColumns = (cols) =>
+    cols.map((c, i) => ({
+      id: String(c.id || uid('col')),
+      symbol: String(c.symbol ?? '📌'),
+      title: String(c.title ?? ''),
+      x: Math.round(numOr(c.x, COL_PAD + i * (COL_W + COL_GAP))),
+      y: Math.round(numOr(c.y, COL_HEAD_Y)),
+      w: Math.round(clamp(numOr(c.w, COL_W), 160, 3000)),
+      h: Math.round(Math.max(0, numOr(c.h, 0))), // 0 = runs to the bottom of the board
+    }));
   const MIN_X = 12;
   const MIN_Y = 68;
   const ZOOM_MIN = 0.25;
@@ -416,11 +444,8 @@
         scrollX: Math.max(0, Number(view.scrollX) || 0),
         scrollY: Math.max(0, Number(view.scrollY) || 0),
       },
-      columns: (Array.isArray(s.columns) && s.columns.length ? s.columns : base.columns).map((c) => ({
-        id: String(c.id || uid('col')),
-        symbol: String(c.symbol ?? '📌'),
-        title: String(c.title ?? ''),
-      })),
+      columns: normalizeColumns(Array.isArray(s.columns) && s.columns.length ? s.columns : Array.isArray(s.columns) && s.bgItems && s.bgItems.length ? [] : base.columns),
+      bgItems: normalizeBgItems(s.bgItems),
       columnsUpdatedAt: Number(s.columnsUpdatedAt) || 0,
       deletedNotes: timesMap(s.deletedNotes),
       deletedAtts: timesMap(s.deletedAtts),
@@ -606,7 +631,7 @@
   const els = {};
   function cacheElements() {
     [
-      'boardScroller', 'whiteboardCanvas', 'notesLayer', 'columnsHeaderRow', 'columnGuideLanes', 'noteCountBadge',
+      'boardScroller', 'whiteboardCanvas', 'notesLayer', 'bgLayer', 'noteCountBadge',
       'toggleAllViewLabel', 'noteModal', 'modalTitleInput', 'modalBodyInput', 'modalCoordsLabel', 'modalSnippetPreview',
       'modalUrgencyBadge', 'modalColorPicker', 'modalAttachmentsList', 'boardMenuDropdown', 'zoomResetBtn',
       'toastBanner', 'toastMessage', 'toastAction', 'confirmModal', 'installAppBtn', 'themeColorMeta', 'trashCan',
@@ -670,6 +695,8 @@
     document.documentElement.classList.toggle('dark', dark);
     document.documentElement.classList.toggle('light', !dark);
     if (els.themeColorMeta) els.themeColorMeta.setAttribute('content', dark ? '#0f172a' : '#ffffff');
+    const sw = $('themeToggleBtn');
+    if (sw) sw.checked = dark;
   }
 
   function syncFilterButtons() {
@@ -714,139 +741,16 @@
 
   // ==================== CANVAS SIZE ====================
   const canvasSize = { w: 0, h: 0 };
-  const columnsWidth = () => {
-    const n = state.columns.length;
-    return COL_PAD * 2 + n * COL_W + Math.max(0, n - 1) * COL_GAP;
-  };
-  const columnX = (index) => COL_PAD + index * (COL_W + COL_GAP) + 6;
 
   function updateCanvasSize(extraRight = 0, extraBottom = 0) {
     let w = Math.max(1440, columnsWidth(), extraRight);
-    let h = Math.max(1100, extraBottom);
+    let h = Math.max(1100, extraBottom, bgBottom() + 200);
     for (const n of state.notes) {
       w = Math.max(w, n.x + 420);
       h = Math.max(h, n.y + 440);
     }
     if (w !== canvasSize.w) els.canvas.style.minWidth = `${(canvasSize.w = w)}px`;
     if (h !== canvasSize.h) els.canvas.style.minHeight = `${(canvasSize.h = h)}px`;
-  }
-
-  // ==================== COLUMNS ====================
-  function renderColumns() {
-    const headerRow = els.columnsHeaderRow;
-    const lanes = els.columnGuideLanes;
-    headerRow.replaceChildren();
-    lanes.replaceChildren();
-
-    state.columns.forEach((col, index) => {
-      const colEl = el(
-        'div',
-        'pointer-events-auto shrink-0 flex items-center gap-2 px-3 py-2 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/90 shadow-xs group transition hover:border-indigo-400 dark:hover:border-indigo-500'
-      );
-      colEl.style.width = `${COL_W}px`;
-
-      const symbolInput = el(
-        'input',
-        'w-9 h-9 shrink-0 text-center text-lg rounded-xl bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-950 focus:outline-none cursor-text transition'
-      );
-      symbolInput.type = 'text';
-      symbolInput.maxLength = 8;
-      symbolInput.value = col.symbol || '📌';
-      symbolInput.title = 'Type any emoji or symbol';
-      symbolInput.setAttribute('aria-label', 'Column symbol');
-      symbolInput.addEventListener('input', (e) => {
-        col.symbol = e.target.value;
-        touchColumns();
-        changed();
-      });
-
-      const titleInput = el(
-        'input',
-        'flex-1 min-w-0 bg-transparent font-extrabold text-xs sm:text-sm tracking-wide uppercase text-slate-800 dark:text-slate-100 focus:outline-none focus:bg-slate-100/70 dark:focus:bg-slate-800/70 px-2 py-1.5 rounded-lg transition'
-      );
-      titleInput.type = 'text';
-      titleInput.value = col.title;
-      titleInput.placeholder = 'Subject header...';
-      titleInput.title = 'Edit column header';
-      titleInput.setAttribute('aria-label', 'Column title');
-      titleInput.addEventListener('input', (e) => {
-        col.title = e.target.value;
-        touchColumns();
-        changed();
-      });
-      titleInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') e.target.blur();
-      });
-
-      const addHereBtn = el('button', 'p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 transition cursor-pointer');
-      addHereBtn.type = 'button';
-      addHereBtn.title = 'Add a note in this column';
-      addHereBtn.innerHTML = SVG.plus;
-      addHereBtn.addEventListener('click', () => {
-        createNewNote(columnX(index) + Math.floor(Math.random() * 10), 95 + Math.floor(Math.random() * 45));
-      });
-
-      const delColBtn = el('button', 'hover-reveal p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 transition cursor-pointer');
-      delColBtn.type = 'button';
-      delColBtn.title = 'Remove column header';
-      delColBtn.innerHTML = SVG.x;
-      delColBtn.addEventListener('click', () => deleteColumn(col.id));
-
-      const tidyBtn = el('button', 'p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 transition cursor-pointer');
-      tidyBtn.type = 'button';
-      tidyBtn.title = 'Tidy this column (stack its notes neatly)';
-      tidyBtn.innerHTML = '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>';
-      tidyBtn.addEventListener('click', () => tidyColumn(index));
-
-      colEl.append(symbolInput, titleInput, tidyBtn, addHereBtn, delColBtn);
-      headerRow.appendChild(colEl);
-
-      const lane = el('div', 'shrink-0 border-x border-dashed border-slate-300/45 dark:border-slate-800/70 rounded-2xl');
-      lane.style.width = `${COL_W}px`;
-      lanes.appendChild(lane);
-    });
-    updateCanvasSize();
-  }
-
-  function addColumn() {
-    const symbols = ['🎯', '📌', '🔥', '🧩', '📅', '🛠️', '✨'];
-    state.columns.push({
-      id: uid('col'),
-      symbol: symbols[state.columns.length % symbols.length],
-      title: `SUBJECT ${state.columns.length + 1}`,
-    });
-    touchColumns();
-    changed();
-    renderColumns();
-    const inputs = els.columnsHeaderRow.querySelectorAll('input[aria-label="Column title"]');
-    const last = inputs[inputs.length - 1];
-    if (last) {
-      last.scrollIntoView({ behavior: 'smooth', inline: 'end', block: 'nearest' });
-      if (!matchMedia('(hover: none)').matches) setTimeout(() => last.select(), 250);
-    }
-    showToast('Added a new column');
-  }
-
-  function deleteColumn(colId) {
-    if (state.columns.length <= 1) {
-      showToast('Keep at least one column header');
-      return;
-    }
-    const idx = state.columns.findIndex((c) => c.id === colId);
-    if (idx < 0) return;
-    const [removed] = state.columns.splice(idx, 1);
-    touchColumns();
-    changed();
-    renderColumns();
-    showToast(`Removed “${removed.title || 'column'}”`, {
-      label: 'Undo',
-      onClick: () => {
-        state.columns.splice(idx, 0, removed);
-        touchColumns();
-        changed();
-        renderColumns();
-      },
-    });
   }
 
   // ==================== NOTES ====================
@@ -1754,11 +1658,6 @@
   function initEventListeners() {
     document.addEventListener('pointerdown', (e) => (lastPointerType = e.pointerType || 'mouse'), true);
 
-    $('themeToggleBtn').addEventListener('click', () => {
-      state.theme = state.theme === 'light' ? 'dark' : 'light';
-      applyTheme();
-      saveState();
-    });
     $('addNoteBtn').addEventListener('click', () => createNewNote());
     $('addColumnBtn').addEventListener('click', addColumn);
 
@@ -2091,6 +1990,7 @@
     function sharedOf(s) {
       return {
         columns: s.columns,
+        bgItems: s.bgItems || [],
         columnsUpdatedAt: s.columnsUpdatedAt || 0,
         notes: [...s.notes].sort(byCreated).map(stripNote),
         deletedNotes: s.deletedNotes || {},
@@ -2200,6 +2100,7 @@
       const useRemoteColumns = (R.columnsUpdatedAt || 0) > (L.columnsUpdatedAt || 0);
       return {
         columns: useRemoteColumns ? R.columns : L.columns,
+        bgItems: (useRemoteColumns ? R.bgItems : L.bgItems) || [], // the whole background (columns, rows, text) travels together
         columnsUpdatedAt: Math.max(L.columnsUpdatedAt || 0, R.columnsUpdatedAt || 0),
         notes: notes.sort(byCreated),
         deletedNotes,
@@ -2216,10 +2117,16 @@
       const byId = new Map();
       for (const b of [...L.boards, ...R.boards]) {
         const p = byId.get(b.id);
-        if (!p) byId.set(b.id, { ...b });
+        if (!p) byId.set(b.id, cleanBoardEntry(b));
         else {
           const newer = (b.nameUpdatedAt || 0) > (p.nameUpdatedAt || 0) ? b : p;
-          byId.set(b.id, { id: b.id, name: newer.name, nameUpdatedAt: Math.max(p.nameUpdatedAt || 0, b.nameUpdatedAt || 0), createdAt: Math.min(p.createdAt || Infinity, b.createdAt || Infinity) });
+          const ord = (b.orderUpdatedAt || 0) > (p.orderUpdatedAt || 0) ? b : p;
+          const m = { id: b.id, name: newer.name, nameUpdatedAt: Math.max(p.nameUpdatedAt || 0, b.nameUpdatedAt || 0), createdAt: Math.min(p.createdAt || Infinity, b.createdAt || Infinity) };
+          if (Number.isFinite(ord.order)) {
+            m.order = ord.order;
+            m.orderUpdatedAt = ord.orderUpdatedAt || 0;
+          }
+          byId.set(b.id, cleanBoardEntry(m));
         }
       }
       let boards = [...byId.values()].filter((b) => !(deletedBoards[b.id] && deletedBoards[b.id] >= Math.max(b.createdAt || 0, b.nameUpdatedAt || 0)));
@@ -2227,7 +2134,7 @@
         boards = [{ id: 'default', name: 'Main Board', createdAt: 1, nameUpdatedAt: Date.now() }];
         delete deletedBoards.default;
       }
-      boards.sort(byCreated);
+      sortBoards(boards);
       boards.forEach((b) => delete deletedBoards[b.id]);
       return { boards, deletedBoards };
     }
@@ -2496,6 +2403,31 @@
       }
     }
 
+    /** settings.json (shortcuts) and templates.json: small read-merge-write files. */
+    async function syncSmall(path, local, normalize, merge, shared, apply, isEmpty, format) {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const remote = await fetchJson(path);
+        if (remote.data) {
+          const R = normalize(remote.data);
+          knownCanon.set(path, canon(shared(R)));
+          metaFor(path).sha = remote.sha;
+          await apply(merge(local(), R));
+        } else if (remote.missing) {
+          knownCanon.set(path, null);
+          metaFor(path).sha = null;
+          if (isEmpty(local())) return;
+        }
+        const mine = canon(shared(local()));
+        if (mine === knownCanon.get(path)) return;
+        if (await putJson(path, { format, version: 1, updatedAt: Date.now(), updatedBy: cfg.device, ...shared(local()) }, mine, `StickyBoard: ${path.replace('.json', '')} from ${cfg.device}`)) return;
+        metaFor(path).etag = null;
+      }
+    }
+    const syncSettingsFile = () =>
+      syncSmall('settings.json', () => settings, normalizeSettings, mergeSettings, (x) => ({ shortcuts: x.shortcuts, stamps: x.stamps }), applySettingsFromSync, (x) => !Object.keys(x.stamps).length, 'stickyboard-settings');
+    const syncTemplatesFile = () =>
+      syncSmall('templates.json', () => templates, normalizeTemplates, mergeTemplates, templatesShared, applyTemplatesFromSync, (x) => !x.list.length && !Object.keys(x.deleted).length, 'stickyboard-templates');
+
     async function uploadSnapshots() {
       const list = (await DB.get('kv', 'snapshots').catch(() => null)) || [];
       for (const s of list) {
@@ -2554,6 +2486,8 @@
       localFileIds = new Set(await DB.keys('files').catch(() => []));
       await syncIndex();
       await syncBookmarks();
+      await syncSettingsFile();
+      await syncTemplatesFile();
       await syncBoard(liveCtx());
       for (const b of [...boardsIndex.boards]) {
         if (b.id === boardsIndex.activeId) continue;
@@ -2932,17 +2866,31 @@
   }
 
   // ==================== BOARDS (several boards, one open per device) ====================
-  const SHARED_KEYS = ['columns', 'columnsUpdatedAt', 'notes', 'deletedNotes', 'deletedAtts', 'links', 'deletedLinks', 'trash', 'trashPurged'];
+  const SHARED_KEYS = ['columns', 'bgItems', 'columnsUpdatedAt', 'notes', 'deletedNotes', 'deletedAtts', 'links', 'deletedLinks', 'trash', 'trashPurged'];
   const boardKey = (id) => (id === 'default' ? 'board' : `board:${id}`);
   let boardsIndex = null;
   let boardEpoch = 0;
 
+  /** Sidebar order: boards you arranged by hand first (by their order), then the rest oldest-first. */
+  function sortBoards(boards) {
+    const has = (b) => Number.isFinite(b.order);
+    return boards.sort((a, b) => (has(a) && has(b) ? a.order - b.order : has(a) ? -1 : has(b) ? 1 : 0) || a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+  }
+  /** One spelling for a board entry, so devices never disagree about the same data. */
+  function cleanBoardEntry(b) {
+    const e = { id: String(b.id), name: String(b.name || 'Untitled board'), createdAt: Number(b.createdAt) || 1, nameUpdatedAt: Number(b.nameUpdatedAt) || 0 };
+    if (Number.isFinite(Number(b.order)) && b.order !== null && b.order !== '') {
+      e.order = Number(b.order);
+      e.orderUpdatedAt = Number(b.orderUpdatedAt) || 0;
+    }
+    return e;
+  }
   function normalizeIndex(ix) {
     const boards = (ix && Array.isArray(ix.boards) ? ix.boards : [])
       .filter((b) => b && b.id)
-      .map((b) => ({ id: String(b.id), name: String(b.name || 'Untitled board'), createdAt: Number(b.createdAt) || 1, nameUpdatedAt: Number(b.nameUpdatedAt) || 0 }));
+      .map(cleanBoardEntry);
     if (!boards.length) boards.push({ id: 'default', name: 'Main Board', createdAt: 1, nameUpdatedAt: 0 });
-    boards.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+    sortBoards(boards);
     const activeId = ix && boards.some((b) => b.id === ix.activeId) ? ix.activeId : boards[0].id;
     return { activeId, boards, deletedBoards: timesMap(ix && ix.deletedBoards) };
   }
@@ -2974,9 +2922,10 @@
   const boardName = (id) => (boardsIndex.boards.find((b) => b.id === id) || {}).name || 'board';
   const activeBoard = () => boardsIndex.boards.find((b) => b.id === boardsIndex.activeId) || boardsIndex.boards[0];
 
-  function blankBoardState({ placeholder = false } = {}) {
+  function blankBoardState({ placeholder = false, layout = null } = {}) {
     const base = getDefaultState();
-    const s = normalizeState({ columns: base.columns, notes: [], theme: state ? state.theme : base.theme, view: { zoom: 1 } });
+    const lay = layout || { columns: base.columns, bgItems: [] };
+    const s = normalizeState({ columns: lay.columns || [], bgItems: lay.bgItems || [], notes: [], theme: state ? state.theme : base.theme, view: { zoom: 1 } });
     s.columnsUpdatedAt = placeholder ? 0 : Date.now();
     s.pristine = false;
     return s;
@@ -2988,16 +2937,7 @@
   }
 
   function renderBoardSelector() {
-    const sel = $('boardSelector');
-    if (!sel) return;
-    sel.replaceChildren(
-      ...boardsIndex.boards.map((b) => {
-        const o = el('option', '', b.name);
-        o.value = b.id;
-        return o;
-      })
-    );
-    sel.value = boardsIndex.activeId;
+    renderSidebar();
     document.title = boardsIndex.boards.length > 1 ? `${activeBoard().name} · StickyBoard` : 'StickyBoard Studio';
   }
 
@@ -3047,18 +2987,6 @@
     });
     refreshTrashModal();
     Sync.syncNow();
-  }
-
-  async function createBoard() {
-    const name = await promptDialog({ title: 'New board', message: 'Give the new board a name. It starts empty.', value: '', placeholder: 'e.g. Grand Welcome, Truck, Ideas', okLabel: 'Create Board' });
-    if (name == null) return;
-    const id = uid('board');
-    const now = Date.now();
-    boardsIndex.boards.push({ id, name: name.trim() || 'Untitled board', createdAt: now, nameUpdatedAt: now });
-    await DB.put('kv', boardKey(id), blankBoardState());
-    await saveIndex();
-    await switchBoard(id);
-    showToast(`Created “${activeBoard().name}”`);
   }
 
   async function renameBoard() {
@@ -3357,8 +3285,10 @@
 
   // ==================== TIDY A COLUMN ====================
   function tidyColumn(index) {
-    const x0 = COL_PAD + index * (COL_W + COL_GAP);
-    const x1 = x0 + COL_W + COL_GAP;
+    const col = state.columns[index];
+    if (!col) return;
+    const x0 = col.x;
+    const x1 = col.x + col.w;
     const inLane = state.notes.filter((n) => {
       const c = cardEls.get(n.id);
       if (!c) return false;
@@ -3369,7 +3299,7 @@
     const rank = { urgent: 0, soon: 1, normal: 2, info: 3 };
     inLane.sort((a, b) => (b.unreviewed ? 1 : 0) - (a.unreviewed ? 1 : 0) || rank[a.urgency] - rank[b.urgency] || a.y - b.y);
     const before = inLane.map((n) => ({ id: n.id, x: n.x, y: n.y }));
-    let y = 80;
+    let y = Math.max(16, col.y + COL_HEAD_H + 24);
     inLane.forEach((n) => {
       const h = cardEls.get(n.id).offsetHeight;
       n.x = columnX(index);
@@ -3617,10 +3547,8 @@
   function boardToMarkdown(board, name, { filePaths = null } = {}) {
     const out = [`# ${name}`, '', `_StickyBoard export · ${new Date().toLocaleString()} · ${board.notes.length} note${board.notes.length === 1 ? '' : 's'}_`, ''];
     const titleOf = (id) => (board.notes.find((n) => n.id === id) || {}).title || 'Untitled Note';
-    const lane = (n) => {
-      const i = Math.floor((n.x + 150 - COL_PAD) / (COL_W + COL_GAP));
-      return i >= 0 && i < board.columns.length ? i : -1;
-    };
+    const cols = normalizeColumns(board.columns || []);
+    const lane = (n) => cols.findIndex((c) => n.x + 120 >= c.x && n.x + 120 < c.x + c.w);
     const groups = board.columns.map((c, i) => ({ heading: `${c.symbol || ''} ${c.title || `Column ${i + 1}`}`.trim(), notes: [] }));
     const other = { heading: 'Other notes', notes: [] };
     board.notes.forEach((n) => (lane(n) >= 0 ? groups[lane(n)] : other).notes.push(n));
@@ -3922,6 +3850,7 @@
     target.notes = snapshot.notes;
     target.links = snapshot.links || [];
     target.columns = snapshot.columns;
+    target.bgItems = snapshot.bgItems || [];
     target.columnsUpdatedAt = now;
     target.maxZ = target.notes.reduce((m, n) => Math.max(m, n.zIndex), 0);
     target.pristine = false;
@@ -3999,8 +3928,6 @@
       }
     });
 
-    $('boardSelector').addEventListener('change', (e) => switchBoard(e.target.value));
-    $('addBoardBtn').addEventListener('click', createBoard);
     $('renameBoardBtn').addEventListener('click', renameBoard);
     $('deleteBoardBtn').addEventListener('click', deleteBoard);
     $('exportMarkdownBtn').addEventListener('click', exportMarkdown);
@@ -4098,6 +4025,11 @@
         const m = e.data || {};
         if (m.type === 'quick-note') ingestQuickNotes();
         else if (m.type === 'bookmarks-saved' && m.from !== TAB_ID) bookmarksFromStorage();
+        else if (m.type === 'settings-saved' && m.from !== TAB_ID)
+          (async () => {
+            await applySettingsFromSync(mergeSettings(settings, normalizeSettings(await DB.get('kv', 'settings').catch(() => null))));
+            await applyTemplatesFromSync(mergeTemplates(templates, normalizeTemplates(await DB.get('kv', 'templates').catch(() => null))));
+          })();
         else if (m.type === 'board-saved' && m.from !== TAB_ID && m.boardId === boardsIndex.activeId) {
           clearTimeout(tabMergeTimer);
           tabMergeTimer = setTimeout(mergeFromStorage, 150);
@@ -4718,7 +4650,8 @@
     // keep the floating zoom controls and trash can clear of the panel
     const w = bmUi.open && !bmMobile() ? panel.offsetWidth : 0;
     $('zoomControls').style.right = bmUi.dock === 'right' && w ? `${w + 12}px` : '';
-    els.trashCan.style.left = bmUi.dock === 'left' && w ? `${w + 12}px` : '';
+    const leftW = (bmUi.dock === 'left' && w ? w : 0) + sidebarWidth();
+    els.trashCan.style.left = leftW ? `${leftW + 12}px` : '';
     const h = bmUi.open && bmMobile() ? panel.offsetHeight : 0;
     $('zoomControls').style.bottom = h ? `${h + 12}px` : '';
     els.trashCan.style.bottom = h ? `${h + 12}px` : '';
@@ -5336,6 +5269,950 @@
     }, 8000);
   }
 
+  // ==================== BOARD BACKGROUND (columns, rows, headings, text) ====================
+  /*
+   * Everything behind the notes. Locked while you work; ✎ Edit board unlocks it (and locks the notes).
+   * Coordinates share the notes' space: y = 0 is the top of the notes area, column headers sit at y = -52.
+   */
+  let bgEditing = false;
+  let bgSel = null;
+  let bgDrag = null;
+  const bgItem = (id) => state.columns.find((c) => c.id === id) || state.bgItems.find((b) => b.id === id);
+  const isColumn = (it) => state.columns.includes(it);
+  const columnX = (index) => (state.columns[index] ? state.columns[index].x : COL_PAD + index * (COL_W + COL_GAP)) + 6;
+  const columnsWidth = () => Math.max(0, ...state.columns.map((c) => c.x + c.w), ...state.bgItems.map((b) => b.x + b.w)) + COL_PAD;
+  const bgBottom = () => Math.max(0, ...state.columns.map((c) => (c.h ? c.y + c.h : 0)), ...state.bgItems.map((b) => b.y + (b.type === 'row' ? b.h : 120)));
+  function bgChanged() {
+    touchColumns();
+    changed();
+  }
+
+  function renderColumns() {
+    const layer = els.bgLayer;
+    if (!layer) return;
+    const z = state.view.zoom || 1;
+    layer.replaceChildren();
+    els.canvas.classList.toggle('board-editing', bgEditing);
+    const ctl = (id, { del = true, size = true } = {}) => {
+      const out = [];
+      if (del) {
+        const x = el('button', 'bg-x', '×');
+        x.type = 'button';
+        x.dataset.bgDel = id;
+        x.title = 'Delete';
+        x.setAttribute('aria-label', 'Delete');
+        out.push(x);
+      }
+      if (size) {
+        const r = el('span', 'bg-rz');
+        r.dataset.bgRz = id;
+        r.dataset.dir = 'wh';
+        r.title = 'Drag to resize';
+        out.push(r);
+      }
+      return out;
+    };
+    // Columns: header + lane
+    state.columns.forEach((col, index) => {
+      const wrap = el('div', `bg-el bg-col ${bgSel === col.id ? 'bg-sel' : ''}`);
+      wrap.dataset.bg = col.id;
+      Object.assign(wrap.style, { left: `${col.x}px`, top: `${col.y}px`, width: `${col.w}px` });
+      if (col.h) wrap.style.height = `${col.h}px`;
+      else wrap.style.bottom = '0'; // runs to the bottom of the board
+      const head = el('div', 'bg-col-head flex items-center gap-2 px-3 py-2 rounded-2xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-700/90 shadow-xs');
+      if (bgEditing) {
+        const sym = el('input', 'w-9 h-9 shrink-0 text-center text-lg rounded-xl bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-indigo-500 focus:outline-none');
+        sym.value = col.symbol || '📌';
+        sym.maxLength = 8;
+        sym.title = 'Type any emoji or symbol';
+        sym.setAttribute('aria-label', 'Column symbol');
+        sym.addEventListener('input', (e) => {
+          col.symbol = e.target.value;
+          bgChanged();
+        });
+        const title = el('input', 'flex-1 min-w-0 bg-transparent font-extrabold text-xs sm:text-sm tracking-wide uppercase focus:outline-none focus:bg-slate-100/70 dark:focus:bg-slate-800/70 px-2 py-1.5 rounded-lg');
+        title.value = col.title;
+        title.placeholder = 'Column name';
+        title.setAttribute('aria-label', 'Column title');
+        title.addEventListener('input', (e) => {
+          col.title = e.target.value;
+          bgChanged();
+        });
+        title.addEventListener('keydown', (e) => e.key === 'Enter' && e.target.blur());
+        const grip = el('span', 'bg-grip', '⠿');
+        grip.title = 'Drag to move';
+        head.append(grip, sym, title);
+      } else {
+        const sym = el('span', 'w-9 h-9 shrink-0 grid place-items-center text-lg rounded-xl bg-slate-100 dark:bg-slate-800', col.symbol || '📌');
+        const title = el('span', 'bg-col-title flex-1 min-w-0 truncate font-extrabold text-xs sm:text-sm tracking-wide uppercase text-slate-800 dark:text-slate-100 px-2', col.title);
+        const tidyBtn = el('button', 'bg-act p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 transition cursor-pointer');
+        tidyBtn.type = 'button';
+        tidyBtn.title = 'Tidy this column (stack its notes neatly)';
+        tidyBtn.innerHTML = '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10"/></svg>';
+        tidyBtn.addEventListener('click', () => tidyColumn(index));
+        const addHereBtn = el('button', 'bg-act p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 transition cursor-pointer');
+        addHereBtn.type = 'button';
+        addHereBtn.title = 'Add a note in this column';
+        addHereBtn.innerHTML = SVG.plus;
+        addHereBtn.addEventListener('click', () => createNewNote(columnX(index) + Math.floor(Math.random() * 10), 30 + Math.floor(Math.random() * 45)));
+        head.append(sym, title, tidyBtn, addHereBtn);
+      }
+      const lane = el('div', 'bg-lane');
+      wrap.append(head, lane, ...(bgEditing ? ctl(col.id) : []));
+      layer.appendChild(wrap);
+    });
+    // Rows, headings and text
+    state.bgItems.forEach((it) => {
+      const wrap = el('div', `bg-el bg-${it.type} ${bgSel === it.id ? 'bg-sel' : ''}`);
+      wrap.dataset.bg = it.id;
+      Object.assign(wrap.style, { left: `${it.x}px`, top: `${it.y}px`, width: `${it.w}px` });
+      const txt = el('span', it.type === 'row' ? 'bg-row-label' : 'bg-txt');
+      txt.dataset.bgTxt = it.id;
+      txt.textContent = it.text;
+      txt.spellcheck = false;
+      if (bgEditing) {
+        txt.contentEditable = 'true';
+        txt.dataset.ph = it.type === 'row' ? 'Name (optional)' : it.type === 'heading' ? 'Heading' : 'Type here';
+      }
+      if (it.type === 'row') {
+        wrap.style.height = `${it.h}px`;
+        const et = el('span', 'bg-edge bg-edge-t');
+        const eb = el('span', 'bg-edge bg-edge-b');
+        wrap.append(et, eb, txt);
+        if (bgEditing) {
+          const pill = el('span', 'bg-pill');
+          const mv = el('span', 'bg-pill-mv', '⠿');
+          mv.title = 'Drag to move';
+          const rh = el('span', 'bg-pill-h', '↕');
+          rh.dataset.bgRz = it.id;
+          rh.dataset.dir = 'h';
+          rh.title = 'Drag up or down to make the row taller or shorter';
+          const rw = el('span', 'bg-pill-w', '↔');
+          rw.dataset.bgRz = it.id;
+          rw.dataset.dir = 'w';
+          rw.title = 'Drag sideways to make the row longer or shorter';
+          const sz = el('span', 'bg-pill-sz', `${it.h} px`);
+          const x = el('button', 'bg-pill-x', '×');
+          x.type = 'button';
+          x.dataset.bgDel = it.id;
+          x.title = 'Delete row';
+          pill.append(mv, rh, rw, sz, x);
+          wrap.appendChild(pill);
+        }
+      } else {
+        wrap.appendChild(txt);
+        if (bgEditing) wrap.append(...ctl(it.id, { size: true }));
+      }
+      layer.appendChild(wrap);
+    });
+    updateCanvasSize();
+    void z;
+  }
+
+  function addColumn() {
+    const symbols = ['🎯', '📌', '🔥', '🧩', '📅', '🛠️', '✨'];
+    const right = state.columns.length ? Math.max(...state.columns.map((c) => c.x + c.w)) + COL_GAP : COL_PAD;
+    const col = { id: uid('col'), symbol: symbols[state.columns.length % symbols.length], title: `SUBJECT ${state.columns.length + 1}`, x: right, y: COL_HEAD_Y, w: COL_W, h: 0 };
+    state.columns.push(col);
+    bgChanged();
+    renderColumns();
+    const node = els.bgLayer.querySelector(`[data-bg="${col.id}"]`);
+    if (node) node.scrollIntoView({ behavior: 'smooth', inline: 'end', block: 'nearest' });
+    showToast('Added a new column');
+  }
+
+  function deleteColumn(colId) {
+    const idx = state.columns.findIndex((c) => c.id === colId);
+    if (idx < 0) return;
+    const [removed] = state.columns.splice(idx, 1);
+    bgChanged();
+    renderColumns();
+    showToast(`Removed “${removed.title || 'column'}”`, {
+      label: 'Undo',
+      onClick: () => {
+        state.columns.splice(idx, 0, removed);
+        bgChanged();
+        renderColumns();
+      },
+    });
+  }
+
+  function addBgItem(type) {
+    const z = state.view.zoom || 1;
+    const sx = els.scroller.scrollLeft / z;
+    const sy = els.scroller.scrollTop / z;
+    const item =
+      type === 'row'
+        ? { id: uid('bg'), type, x: Math.max(COL_PAD, Math.round(sx + 20)), y: Math.round(sy + 160), w: Math.max(600, Math.round(columnsWidth() - COL_PAD * 2)), h: 160, text: '' }
+        : { id: uid('bg'), type, x: Math.round(sx + 120), y: Math.round(sy + 100), w: type === 'heading' ? 320 : 260, h: 0, text: '' };
+    state.bgItems.push(item);
+    bgSel = item.id;
+    bgChanged();
+    renderColumns();
+    const t = els.bgLayer.querySelector(`[data-bg-txt="${item.id}"]`);
+    if (t && type !== 'row') setTimeout(() => t.focus(), 30);
+  }
+
+  function deleteBgPiece(id) {
+    const it = bgItem(id);
+    if (!it) return;
+    if (isColumn(it)) return deleteColumn(id);
+    const idx = state.bgItems.indexOf(it);
+    state.bgItems.splice(idx, 1);
+    bgSel = null;
+    bgChanged();
+    renderColumns();
+    showToast(it.type === 'row' ? 'Row removed' : 'Removed', {
+      label: 'Undo',
+      onClick: () => {
+        state.bgItems.splice(idx, 0, it);
+        bgChanged();
+        renderColumns();
+      },
+    });
+  }
+
+  function setBgEditing(on) {
+    if (on === bgEditing) return;
+    bgEditing = on;
+    bgSel = null;
+    if (on) {
+      if (activeModalNoteId) closeNoteModal();
+      closeNoteMenu();
+      cancelConnect();
+    }
+    document.body.classList.toggle('board-editing-on', on);
+    $('editBoardBtn').classList.toggle('bg-edit-on', on);
+    $('editBoardBtn').setAttribute('aria-pressed', String(on));
+    $('bgEditBar').classList.toggle('hidden', !on);
+    renderColumns();
+    showToast(on ? '✎ Editing the board — notes are locked' : 'Board saved · notes unlocked');
+  }
+
+  function initBoardLayer() {
+    $('editBoardBtn').addEventListener('click', () => setBgEditing(!bgEditing));
+    $('bgEditBar').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.bgAdd === 'column') addColumn();
+      else if (b.dataset.bgAdd) addBgItem(b.dataset.bgAdd);
+      else if (b.id === 'bgSaveTemplateBtn') saveBoardAsTemplate();
+      else if (b.id === 'bgDoneBtn') setBgEditing(false);
+    });
+    const layer = els.bgLayer;
+    layer.addEventListener('input', (e) => {
+      const t = e.target.closest('[data-bg-txt]');
+      if (!t) return;
+      const it = bgItem(t.dataset.bgTxt);
+      if (!it) return;
+      it.text = t.innerText.replace(/\n+$/, '');
+      if (!it.text.trim() && it.type === 'row') t.textContent = '';
+      bgChanged();
+    });
+    layer.addEventListener('click', (e) => {
+      const d = e.target.closest('[data-bg-del]');
+      if (d && bgEditing) deleteBgPiece(d.dataset.bgDel);
+    });
+    layer.addEventListener('pointerdown', (e) => {
+      if (!bgEditing) return;
+      const node = e.target.closest('[data-bg]');
+      if (!node) {
+        if (bgSel) {
+          bgSel = null;
+          renderColumns();
+        }
+        return;
+      }
+      if (e.target.closest('[data-bg-del]')) return;
+      const id = node.dataset.bg;
+      if (bgSel !== id) {
+        bgSel = id;
+        layer.querySelectorAll('.bg-sel').forEach((n) => n.classList.remove('bg-sel'));
+        node.classList.add('bg-sel');
+      }
+      if (e.target.closest('input,[contenteditable=true]')) return; // typing, not moving
+      const it = bgItem(id);
+      const rz = e.target.closest('[data-bg-rz]');
+      bgDrag = { it, node, rz: rz ? rz.dataset.dir : null, sx: e.clientX, sy: e.clientY, x: it.x, y: it.y, w: it.w, h: it.h || 0, z: state.view.zoom || 1, moved: false };
+      e.preventDefault();
+      try {
+        node.setPointerCapture(e.pointerId);
+      } catch (_) {}
+    });
+    layer.addEventListener('pointermove', (e) => {
+      const d = bgDrag;
+      if (!d) return;
+      const dx = (e.clientX - d.sx) / d.z;
+      const dy = (e.clientY - d.sy) / d.z;
+      d.moved = true;
+      const it = d.it;
+      if (d.rz === 'w') {
+        const w = Math.max(120, d.w + 2 * dx);
+        it.x = Math.round(Math.max(0, d.x - (w - d.w) / 2));
+        it.w = Math.round(w);
+      } else if (d.rz === 'h') {
+        const h = Math.max(40, d.h + 2 * dy);
+        it.y = Math.round(d.y - (h - d.h) / 2);
+        it.h = Math.round(h);
+        const sz = d.node.querySelector('.bg-pill-sz');
+        if (sz) sz.textContent = `${it.h} px`;
+      } else if (d.rz === 'wh') {
+        it.w = Math.round(Math.max(isColumn(it) ? 160 : 60, d.w + dx));
+        if (isColumn(it)) {
+          const curH = d.h || Math.max(200, d.node.offsetHeight);
+          it.h = Math.round(Math.max(COL_HEAD_H + 60, curH + dy));
+        }
+      } else {
+        it.x = Math.round(Math.max(0, d.x + dx));
+        it.y = Math.round(Math.max(isColumn(it) ? COL_HEAD_Y : -40, d.y + dy));
+      }
+      Object.assign(d.node.style, { left: `${it.x}px`, top: `${it.y}px`, width: `${it.w}px` });
+      if (it.h && (isColumn(it) || it.type === 'row')) {
+        d.node.style.height = `${it.h}px`;
+        d.node.style.bottom = '';
+      }
+    });
+    const end = () => {
+      if (!bgDrag) return;
+      const d = bgDrag;
+      bgDrag = null;
+      if (d.moved) {
+        bgChanged();
+        updateCanvasSize();
+      }
+    };
+    layer.addEventListener('pointerup', end);
+    layer.addEventListener('pointercancel', end);
+  }
+
+  // ==================== SETTINGS · SHORTCUTS · TEMPLATES · BOARDS SIDEBAR (v2.6) ====================
+  const SHORTCUTS = [
+    { id: 'note', label: 'New note', def: 'N' },
+    { id: 'column', label: 'New column', def: 'C' },
+    { id: 'board', label: 'New board (pick a template)', def: 'B' },
+    { id: 'edit', label: 'Edit board (background)', def: 'E' },
+    { id: 'search', label: 'Search', def: '/' },
+    { id: 'bookmarks', label: 'Open bookmarks', def: 'K' },
+    { id: 'glance', label: 'Glance / expand all', def: 'G' },
+    { id: 'sidebar', label: 'Show / hide the boards sidebar', def: '' },
+    { id: 'settings', label: 'Open settings', def: ',' },
+  ];
+  let settings = { shortcuts: {}, stamps: {} };
+  let recordingKey = null;
+  let recordingCancelledAt = 0;
+  const shortcutOf = (id) => (Object.prototype.hasOwnProperty.call(settings.shortcuts, id) ? settings.shortcuts[id] : (SHORTCUTS.find((a) => a.id === id) || {}).def || '');
+
+  function normalizeSettings(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const shortcuts = {};
+    const stamps = {};
+    for (const a of SHORTCUTS) {
+      if (r.shortcuts && typeof r.shortcuts[a.id] === 'string') shortcuts[a.id] = r.shortcuts[a.id].slice(0, 40);
+      if (r.stamps && Number(r.stamps[a.id]) > 0) stamps[a.id] = Number(r.stamps[a.id]);
+    }
+    return { shortcuts, stamps };
+  }
+  /** Per shortcut, the newest change wins (so two devices can each change a different one). */
+  function mergeSettings(L, R) {
+    const out = { shortcuts: { ...L.shortcuts }, stamps: { ...L.stamps } };
+    for (const [k, t] of Object.entries(R.stamps || {})) {
+      if (t > (out.stamps[k] || 0)) {
+        out.stamps[k] = t;
+        if (Object.prototype.hasOwnProperty.call(R.shortcuts, k)) out.shortcuts[k] = R.shortcuts[k];
+        else delete out.shortcuts[k];
+      }
+    }
+    return normalizeSettings(out);
+  }
+  async function loadSettings() {
+    settings = normalizeSettings(await DB.get('kv', 'settings').catch(() => null));
+  }
+  async function persistSettings() {
+    let merged = settings;
+    await DB.update('kv', 'settings', (cur) => (merged = mergeSettings(settings, normalizeSettings(cur)))).catch(() => {});
+    settings = merged;
+  }
+  async function applySettingsFromSync(next) {
+    if (JSON.stringify(next) === JSON.stringify(settings)) return false;
+    settings = next;
+    await persistSettings();
+    renderShortcutHints();
+    if (!$('settingsSheet').classList.contains('hidden')) renderShortcutList();
+    return true;
+  }
+  async function setShortcut(id, combo) {
+    settings.shortcuts[id] = combo;
+    settings.stamps[id] = Date.now();
+    await persistSettings();
+    renderShortcutHints();
+    if (tabChannel) tabChannel.postMessage({ type: 'settings-saved', from: TAB_ID });
+    Sync.requestSync();
+  }
+
+  // Physical keys (e.code), so Alt+Shift+6 stays “6” and Alt+W works on a Mac (where Alt changes the character).
+  function keyName(e) {
+    const c = e.code || '';
+    if (/^Key[A-Z]$/.test(c)) return c.slice(3);
+    if (/^Digit\d$/.test(c)) return c.slice(5);
+    if (/^Numpad\d$/.test(c)) return `Num${c.slice(6)}`;
+    const map = { Slash: '/', Comma: ',', Period: '.', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Backslash: '\\', Minus: '-', Equal: '=', Backquote: '`', Space: 'Space', Enter: 'Enter', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Insert: 'Insert' };
+    if (map[c]) return map[c];
+    if (/^F\d{1,2}$/.test(c)) return c;
+    return e.key && e.key.length === 1 ? e.key.toUpperCase() : e.key || '';
+  }
+  function comboOf(e) {
+    if (['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn', 'OS'].includes(e.key)) return null;
+    const k = keyName(e);
+    if (!k || k === 'Unidentified' || k === 'Dead') return null;
+    return [e.ctrlKey && 'Ctrl', e.metaKey && 'Cmd', e.altKey && 'Alt', e.shiftKey && 'Shift', k].filter(Boolean).join('+');
+  }
+  const kbdHTML = (k) => (k ? k.split('+').map((p) => `<span class="sb-kbd">${bmEsc(p)}</span>`).join('+') : '<span class="sb-none">Not set</span>');
+
+  function runShortcut(id) {
+    if (id === 'note') createNewNote();
+    else if (id === 'column') addColumn();
+    else if (id === 'board') openNewBoard();
+    else if (id === 'edit') setBgEditing(!bgEditing);
+    else if (id === 'search') openSearch();
+    else if (id === 'bookmarks') toggleBookmarks();
+    else if (id === 'glance') $('toggleAllViewBtn').click();
+    else if (id === 'sidebar') toggleSidebar();
+    else if (id === 'settings') openSettings();
+  }
+  function openSearch() {
+    if (matchMedia('(max-width: 760px)').matches || !$('searchNotesInput').offsetParent) {
+      toggleBookmarks(true);
+      setTimeout(() => $('bmSearch').focus(), 60);
+    } else $('searchNotesInput').focus();
+  }
+
+  function renderShortcutHints() {
+    document.querySelectorAll('[data-kbd-for]').forEach((s) => {
+      const k = shortcutOf(s.dataset.kbdFor);
+      s.textContent = k;
+      s.classList.toggle('hidden', !k);
+    });
+  }
+
+  function renderShortcutList() {
+    const list = $('shortcutList');
+    list.innerHTML =
+      SHORTCUTS.map((a) => {
+        const k = shortcutOf(a.id);
+        const rec = recordingKey === a.id;
+        return `<div class="sb-row"><div class="sb-grow">${bmEsc(a.label)}</div>
+          <button type="button" class="sb-keybtn ${rec ? 'sb-rec' : ''}" data-rec="${a.id}">${rec ? 'Press keys…' : kbdHTML(k)}</button>
+          <button type="button" class="sb-mini" data-clear="${a.id}" title="No shortcut" aria-label="Clear shortcut" ${k ? '' : 'disabled'}>✕</button>
+          <button type="button" class="sb-mini" data-reset="${a.id}" title="Reset to ${a.def ? bmEsc(a.def) : 'none'}" aria-label="Reset shortcut">↺</button></div>`;
+      }).join('') +
+      `<div class="sb-row"><div class="sb-grow">Open StickyBoard from any web page<div class="sb-sub">A Chrome shortcut · now Alt+Shift+S</div></div>
+        <button type="button" class="sb-keybtn" id="chromeShortcutsBtn">${IS_EXTENSION ? 'Change in Chrome ↗' : 'Set in Chrome'}</button></div>`;
+  }
+
+  function initShortcuts() {
+    $('shortcutList').addEventListener('click', async (e) => {
+      const r = e.target.closest('[data-rec]');
+      if (r) {
+        recordingKey = recordingKey === r.dataset.rec ? null : r.dataset.rec;
+        $('shortcutWarn').textContent = '';
+        return renderShortcutList();
+      }
+      const c = e.target.closest('[data-clear]');
+      if (c) {
+        recordingKey = null;
+        await setShortcut(c.dataset.clear, '');
+        renderShortcutList();
+        return showToast('Shortcut cleared · synced to your other devices');
+      }
+      const z = e.target.closest('[data-reset]');
+      if (z) {
+        recordingKey = null;
+        await setShortcut(z.dataset.reset, SHORTCUTS.find((a) => a.id === z.dataset.reset).def);
+        renderShortcutList();
+        return showToast('Shortcut reset · synced to your other devices');
+      }
+      if (e.target.closest('#chromeShortcutsBtn')) {
+        if (IS_EXTENSION && window.chrome && chrome.tabs) chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+        else showToast('In Chrome, open chrome://extensions/shortcuts to change it');
+      }
+    });
+    $('resetShortcutsBtn').addEventListener('click', async () => {
+      for (const a of SHORTCUTS) {
+        settings.shortcuts[a.id] = a.def;
+        settings.stamps[a.id] = Date.now();
+      }
+      await persistSettings();
+      renderShortcutHints();
+      renderShortcutList();
+      Sync.requestSync();
+      showToast('All shortcuts reset');
+    });
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if (recordingKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.key === 'Escape') {
+            recordingKey = null;
+            recordingCancelledAt = Date.now(); // this Esc only cancels the recording, it doesn't close Settings
+            $('shortcutWarn').textContent = '';
+            return renderShortcutList();
+          }
+          if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+            const id = recordingKey;
+            recordingKey = null;
+            setShortcut(id, '').then(renderShortcutList);
+            return;
+          }
+          const c = comboOf(e);
+          if (!c) return;
+          const clash = SHORTCUTS.find((a) => a.id !== recordingKey && shortcutOf(a.id) === c);
+          if (clash) {
+            $('shortcutWarn').textContent = `${c} is already “${clash.label}”. Pick another, or clear that one first.`;
+            return;
+          }
+          const id = recordingKey;
+          recordingKey = null;
+          $('shortcutWarn').textContent = '';
+          setShortcut(id, c).then(() => {
+            renderShortcutList();
+            showToast(`${SHORTCUTS.find((a) => a.id === id).label} → ${c} · synced to your other devices`);
+          });
+          return;
+        }
+        if (e.repeat || e.isComposing) return;
+        if (document.querySelector('#noteModal:not(.hidden),#confirmModal:not(.hidden),#syncModal:not(.hidden),#trashModal:not(.hidden),#safetyModal:not(.hidden),#remindersModal:not(.hidden)')) return;
+        const typing = e.target.closest && e.target.closest('input:not([type=checkbox]),textarea,select,[contenteditable=true]');
+        const c = comboOf(e);
+        if (!c || (typing && !/^(Ctrl|Cmd|Alt)\+/.test(c))) return; // plain keys type text; Alt/Ctrl combinations work anywhere
+        const a = SHORTCUTS.find((x) => shortcutOf(x.id) && shortcutOf(x.id) === c);
+        if (!a) return;
+        e.preventDefault();
+        runShortcut(a.id);
+      },
+      true
+    );
+    renderShortcutHints();
+  }
+
+  // ---------- Settings sheet ----------
+  function openSettings() {
+    els.boardMenuDropdown.classList.add('hidden');
+    $('settingsSheet').classList.remove('hidden');
+    renderShortcutList();
+    renderInstructions();
+    if (matchMedia('(max-width: 760px), (hover: none)').matches) $('secHelp').classList.add('sb-open');
+  }
+  function closeSettings() {
+    $('settingsSheet').classList.add('hidden');
+    recordingKey = null;
+  }
+  async function renderInstructions() {
+    const info = Sync.info();
+    const on = Sync.isOn();
+    $('syncPill').textContent = on ? 'Connected' : 'Off';
+    $('syncPill').className = `sb-pill ${on ? 'sb-ok' : 'sb-off'}`;
+    $('syncStatusText').textContent = on && info ? `This device saves to ${info.owner}/${info.repo} as “${info.device}”.` : 'This device only saves here. Connect it to see the same boards everywhere.';
+    let rem = 'Off on this device';
+    try {
+      if (!IS_EXTENSION && 'serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+        if (sub) rem = 'On for this device';
+      } else if (IS_EXTENSION) rem = 'Set up on your iPhone';
+    } catch (_) {}
+    $('remPill').textContent = rem;
+    $('remPill').className = `sb-pill ${rem.startsWith('On') ? 'sb-ok' : 'sb-off'}`;
+    $('settingsVersion').textContent = `StickyBoard v${APP_VERSION}${IS_EXTENSION ? ' · Chrome extension' : IS_STANDALONE ? ' · installed app' : ' · website'}`;
+  }
+  function initSettings() {
+    $('settingsMenuBtn').addEventListener('click', openSettings);
+    $('closeSettingsBtn').addEventListener('click', closeSettings);
+    $('settingsSheet').addEventListener('click', (e) => {
+      if (e.target === $('settingsSheet')) closeSettings();
+      const st = e.target.closest('.sb-sec > .sb-head');
+      if (st) st.parentElement.classList.toggle('sb-open');
+      const ss = e.target.closest('.sb-sub-sec > .sb-sub-head');
+      if (ss) ss.parentElement.classList.toggle('sb-open');
+    });
+    // the instruction buttons open the existing setup screens
+    $('syncMenuBtn').addEventListener('click', closeSettings);
+    $('remindersMenuBtn').addEventListener('click', closeSettings, true);
+    document.addEventListener('keydown', (e) => e.key === 'Escape' && !recordingKey && Date.now() - recordingCancelledAt > 300 && !$('settingsSheet').classList.contains('hidden') && closeSettings());
+    // dark mode lives in the ⋮ menu
+    $('themeToggleBtn').addEventListener('change', (e) => {
+      state.theme = e.target.checked ? 'dark' : 'light';
+      applyTheme();
+      saveState();
+    });
+    $('saveTemplateMenuBtn').addEventListener('click', () => {
+      els.boardMenuDropdown.classList.add('hidden');
+      saveBoardAsTemplate();
+    });
+    // phone: the top-bar tools live in the ⋮ menu
+    $('mSearchBtn').addEventListener('click', () => (els.boardMenuDropdown.classList.add('hidden'), openSearch()));
+    $('mEditBoardBtn').addEventListener('click', () => (els.boardMenuDropdown.classList.add('hidden'), setBgEditing(true)));
+    $('mAddColumnBtn').addEventListener('click', () => (els.boardMenuDropdown.classList.add('hidden'), addColumn()));
+    $('mBookmarksBtn').addEventListener('click', () => (els.boardMenuDropdown.classList.add('hidden'), toggleBookmarks(true)));
+    $('fabNewNote').addEventListener('click', () => createNewNote());
+  }
+
+  // ---------- Templates (layouts for new boards, synced as templates.json) ----------
+  let templates = { list: [], deleted: {} };
+  const DEFAULT_TEMPLATE_ID = 'default';
+  const defaultLayout = () => ({ columns: getDefaultState().columns, bgItems: [] });
+  function normalizeTemplates(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const list = (Array.isArray(r.list) ? r.list : Array.isArray(r.templates) ? r.templates : [])
+      .filter((t) => t && t.id && t.id !== DEFAULT_TEMPLATE_ID)
+      .map((t) => ({ id: String(t.id), name: String(t.name || 'Template').slice(0, 40), columns: normalizeColumns(Array.isArray(t.columns) ? t.columns : []), bgItems: normalizeBgItems(t.bgItems), createdAt: Number(t.createdAt) || 1, updatedAt: Number(t.updatedAt) || 0 }))
+      .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+    return { list, deleted: bmTimes(r.deleted) };
+  }
+  function mergeTemplates(L, R) {
+    const deleted = { ...L.deleted };
+    for (const [k, t] of Object.entries(R.deleted || {})) deleted[k] = Math.max(deleted[k] || 0, t);
+    const m = new Map();
+    for (const t of [...L.list, ...R.list]) {
+      const p = m.get(t.id);
+      if (!p || t.updatedAt > p.updatedAt) m.set(t.id, t);
+    }
+    const list = [...m.values()].filter((t) => {
+      const d = deleted[t.id];
+      if (d && d >= t.updatedAt) return false;
+      if (d) delete deleted[t.id];
+      return true;
+    });
+    return normalizeTemplates({ list, deleted });
+  }
+  const templatesShared = (t) => ({ list: t.list, deleted: t.deleted });
+  async function loadTemplates() {
+    templates = normalizeTemplates(await DB.get('kv', 'templates').catch(() => null));
+  }
+  async function persistTemplates() {
+    let merged = templates;
+    await DB.update('kv', 'templates', (cur) => (merged = mergeTemplates(templates, normalizeTemplates(cur)))).catch(() => {});
+    templates = merged;
+  }
+  async function templatesChanged() {
+    await persistTemplates();
+    if (tabChannel) tabChannel.postMessage({ type: 'settings-saved', from: TAB_ID });
+    Sync.requestSync();
+  }
+  async function applyTemplatesFromSync(next) {
+    if (JSON.stringify(templatesShared(next)) === JSON.stringify(templatesShared(templates))) return false;
+    templates = next;
+    await persistTemplates();
+    if (!$('nbPopover').classList.contains('hidden')) renderNewBoard();
+    return true;
+  }
+  const layoutOf = (s) => ({ columns: JSON.parse(JSON.stringify(s.columns)), bgItems: JSON.parse(JSON.stringify(s.bgItems || [])) });
+
+  async function saveBoardAsTemplate() {
+    const n = templates.list.length + 1;
+    const name = await promptDialog({ title: 'Save this layout as a template', message: 'Saves the columns, rows, headings and text, not the notes. It shows up under ＋ New board on all your devices.', value: `Template ${n}`, okLabel: 'Save Template' });
+    if (name == null) return;
+    const now = Date.now();
+    const t = { id: uid('tpl'), name: name.trim() || `Template ${n}`, ...layoutOf(state), createdAt: now, updatedAt: now };
+    templates.list.push(t);
+    await templatesChanged();
+    showToast(`💾 Saved template “${t.name}”`);
+  }
+
+  // ---------- New board picker ----------
+  let pickedTemplate = DEFAULT_TEMPLATE_ID;
+  function previewHTML(layout) {
+    const all = [...layout.columns.map((c) => ({ ...c, kind: 'c' })), ...layout.bgItems.map((b) => ({ ...b, kind: b.type }))];
+    const maxX = Math.max(1200, ...all.map((p) => p.x + p.w));
+    const k = 84 / maxX;
+    const top = Math.min(0, ...all.map((p) => p.y));
+    return all
+      .map((p) => {
+        const x = p.x * k;
+        const y = (p.y - top) * k;
+        if (p.kind === 'c') return `<i class="nb-c" style="left:${x}px;top:${y}px;width:${p.w * k}px;height:${p.h ? p.h * k : 54}px"></i>`;
+        if (p.kind === 'row') return `<i class="nb-r" style="left:${x}px;top:${y}px;width:${p.w * k}px;height:${p.h * k}px"></i>`;
+        return `<i class="nb-t" style="left:${x}px;top:${y + 2}px;width:${Math.min(30, p.w * k)}px"></i>`;
+      })
+      .join('');
+  }
+  function renderNewBoard() {
+    const all = [{ id: DEFAULT_TEMPLATE_ID, name: 'Default', builtin: true, ...defaultLayout() }, ...templates.list];
+    if (!all.some((t) => t.id === pickedTemplate)) pickedTemplate = DEFAULT_TEMPLATE_ID;
+    $('nbTemplates').innerHTML = all
+      .map(
+        (t) => `<div class="nb-tpl ${pickedTemplate === t.id ? 'nb-pick' : ''}" data-tpl="${t.id}" role="menuitemradio" aria-checked="${pickedTemplate === t.id}" tabindex="0">
+          <span class="nb-pv">${previewHTML(t)}</span>
+          <span class="nb-nm">${bmEsc(t.name)}<small>${t.builtin ? `${t.columns.length} columns · used if you don't pick one` : `${t.columns.length} column${t.columns.length === 1 ? '' : 's'}${t.bgItems.length ? ` · ${t.bgItems.length} more` : ''}`}</small></span>
+          ${t.builtin ? '' : `<button type="button" class="nb-more" data-tpl-menu="${t.id}" aria-label="Template options">⋯</button>`}</div>`
+      )
+      .join('');
+  }
+  function openNewBoard(anchor) {
+    pickedTemplate = DEFAULT_TEMPLATE_ID;
+    renderNewBoard();
+    const pop = $('nbPopover');
+    pop.classList.remove('hidden');
+    $('nbNameInput').value = '';
+    const a = (anchor || $('newBoardBtn')).getBoundingClientRect();
+    const phone = matchMedia('(max-width: 760px)').matches;
+    if (phone || !a.width) {
+      pop.style.left = '';
+      pop.style.top = '';
+    } else {
+      pop.style.left = `${Math.min(a.right + 8, innerWidth - pop.offsetWidth - 8)}px`;
+      pop.style.top = `${Math.max(8, Math.min(a.bottom - pop.offsetHeight, innerHeight - pop.offsetHeight - 8))}px`;
+    }
+    closeDrawer();
+    setTimeout(() => $('nbNameInput').focus({ preventScroll: true }), 30);
+  }
+  const closeNewBoard = () => $('nbPopover').classList.add('hidden');
+
+  async function createBoardFrom(tplId, name) {
+    const t = tplId === DEFAULT_TEMPLATE_ID ? { name: 'Default', builtin: true, ...defaultLayout() } : templates.list.find((x) => x.id === tplId) || { builtin: true, ...defaultLayout() };
+    const id = uid('board');
+    const now = Date.now();
+    const boardName = (name || '').trim() || (t.builtin ? 'New board' : t.name);
+    boardsIndex.boards.push({ id, name: boardName, createdAt: now, nameUpdatedAt: now });
+    await DB.put('kv', boardKey(id), blankBoardState({ layout: JSON.parse(JSON.stringify({ columns: t.columns, bgItems: t.bgItems })) }));
+    await saveIndex();
+    await switchBoard(id);
+    showToast(`Created “${boardName}”${t.builtin ? '' : ` from “${t.name}”`}`);
+  }
+  async function createBoard() {
+    openNewBoard();
+  }
+
+  function templateMenu(id, anchor) {
+    const t = templates.list.find((x) => x.id === id);
+    if (!t) return;
+    bmOpenMenu(anchor, '<button data-x="ren">✏️ Rename</button><button data-x="upd">🔄 Replace with this board’s layout</button><button data-x="del" class="bm-danger">🗑 Delete template</button>', async (b) => {
+      if (b.dataset.x === 'ren') {
+        const n = await promptDialog({ title: 'Rename template', value: t.name, okLabel: 'Rename' });
+        if (n && n.trim()) {
+          t.name = n.trim().slice(0, 40);
+          t.updatedAt = Date.now();
+        }
+      } else if (b.dataset.x === 'upd') {
+        Object.assign(t, layoutOf(state), { updatedAt: Date.now() });
+        showToast(`“${t.name}” now matches this board`);
+      } else if (b.dataset.x === 'del') {
+        templates.list = templates.list.filter((x) => x !== t);
+        templates.deleted[t.id] = Date.now();
+        showToast('Template deleted (boards made from it stay)');
+      }
+      await templatesChanged();
+      if (!$('nbPopover').classList.contains('hidden')) renderNewBoard();
+    });
+  }
+
+  function initNewBoard() {
+    const pop = $('nbPopover');
+    pop.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const m = e.target.closest('[data-tpl-menu]');
+      if (m) return templateMenu(m.dataset.tplMenu, m);
+      const p = e.target.closest('[data-tpl]');
+      if (p) {
+        pickedTemplate = p.dataset.tpl;
+        renderNewBoard();
+        $('nbNameInput').focus({ preventScroll: true });
+        return;
+      }
+      if (e.target.closest('#nbCreateBtn')) {
+        closeNewBoard();
+        createBoardFrom(pickedTemplate, $('nbNameInput').value);
+      } else if (e.target.closest('#nbSaveTplBtn')) {
+        closeNewBoard();
+        saveBoardAsTemplate();
+      }
+    });
+    $('nbNameInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        closeNewBoard();
+        createBoardFrom(pickedTemplate, $('nbNameInput').value);
+      } else if (e.key === 'Escape') closeNewBoard();
+    });
+    document.addEventListener('pointerdown', (e) => !pop.classList.contains('hidden') && !e.target.closest('#nbPopover,#newBoardBtn,.bm-menu') && closeNewBoard());
+    $('newBoardBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (pop.classList.contains('hidden')) openNewBoard($('newBoardBtn'));
+      else closeNewBoard();
+    });
+  }
+
+  // ---------- Boards sidebar ----------
+  const BOARD_COLORS = ['#4f46e5', '#16a34a', '#0284c7', '#ea580c', '#e11d48', '#7c3aed', '#ca8a04', '#0891b2'];
+  const boardColor = (id) => BOARD_COLORS[[...id].reduce((a, c) => a + c.charCodeAt(0), 0) % BOARD_COLORS.length];
+  let uiPrefs = { sidebarMini: false, sidebarHidden: false };
+  const noteCounts = new Map();
+  const sidebarWidth = () => {
+    const sb = $('boardSidebar');
+    return sb && !matchMedia('(max-width: 760px)').matches && !sb.classList.contains('hidden') ? sb.offsetWidth : 0;
+  };
+  function renderSidebar() {
+    const list = $('boardList');
+    if (!list || !boardsIndex) return;
+    noteCounts.set(boardsIndex.activeId, state ? state.notes.length : 0);
+    list.innerHTML = boardsIndex.boards
+      .map((b) => {
+        const cur = b.id === boardsIndex.activeId;
+        const n = noteCounts.has(b.id) ? noteCounts.get(b.id) : '';
+        return `<div class="sb-board ${cur ? 'sb-cur' : ''}" role="listitem" data-board="${bmEsc(b.id)}" tabindex="0" title="${bmEsc(b.name)}" ${cur ? 'aria-current="true"' : ''}>
+          <span class="sb-dot" style="background:${boardColor(b.id)}">${bmEsc((b.name.trim()[0] || '?').toUpperCase())}</span>
+          <span class="sb-bn">${bmEsc(b.name)}</span><span class="sb-bc">${n}</span>
+          <button type="button" class="sb-bm" data-board-menu="${bmEsc(b.id)}" aria-label="Options for ${bmEsc(b.name)}">⋯</button></div>`;
+      })
+      .join('');
+    $('boardCount').textContent = boardsIndex.boards.length;
+    $('curBoardName').textContent = activeBoard().name;
+    // fill in note counts for the other boards
+    boardsIndex.boards.forEach(async (b) => {
+      if (b.id === boardsIndex.activeId) return;
+      const raw = await DB.get('kv', boardKey(b.id)).catch(() => null);
+      const n = raw && Array.isArray(raw.notes) ? raw.notes.length : 0;
+      noteCounts.set(b.id, n);
+      const cell = list.querySelector(`[data-board="${CSS.escape(b.id)}"] .sb-bc`);
+      if (cell) cell.textContent = n;
+    });
+  }
+  function closeDrawer() {
+    $('boardSidebar').classList.remove('sb-drawer');
+    $('sideScrim').classList.add('hidden');
+  }
+  function toggleSidebar() {
+    if (matchMedia('(max-width: 760px)').matches) {
+      const open = !$('boardSidebar').classList.contains('sb-drawer');
+      $('boardSidebar').classList.toggle('sb-drawer', open);
+      $('sideScrim').classList.toggle('hidden', !open);
+      return;
+    }
+    uiPrefs.sidebarMini = !uiPrefs.sidebarMini;
+    applySidebarPrefs();
+    DB.put('kv', 'ui_prefs', uiPrefs).catch(() => {});
+  }
+  function applySidebarPrefs() {
+    const sb = $('boardSidebar');
+    sb.classList.toggle('sb-mini', !!uiPrefs.sidebarMini);
+    $('sidebarCollapseBtn').textContent = uiPrefs.sidebarMini ? '»' : '«';
+    $('sidebarCollapseBtn').title = uiPrefs.sidebarMini ? 'Expand sidebar' : 'Collapse sidebar';
+    if (typeof applyBmLayout === 'function') applyBmLayout();
+  }
+  async function reorderBoards(id, targetId, after) {
+    const list = boardsIndex.boards;
+    const from = list.findIndex((b) => b.id === id);
+    const [m] = list.splice(from, 1);
+    const to = list.findIndex((b) => b.id === targetId) + (after ? 1 : 0);
+    list.splice(to, 0, m);
+    const now = Date.now();
+    list.forEach((b, i) => {
+      b.order = i;
+      b.orderUpdatedAt = now;
+    });
+    await saveIndex();
+    renderSidebar();
+    Sync.requestSync();
+  }
+  async function boardMenu(id, anchor) {
+    const b = boardsIndex.boards.find((x) => x.id === id);
+    if (!b) return;
+    bmOpenMenu(
+      anchor,
+      `<button data-x="open">📂 Open</button><button data-x="ren">✏️ Rename</button><button data-x="tpl">💾 Save layout as template</button><button data-x="dup">⧉ Duplicate layout</button>${boardsIndex.boards.length > 1 ? '<button data-x="del" class="bm-danger">🗑 Delete board</button>' : ''}`,
+      async (btn) => {
+        const x = btn.dataset.x;
+        if (x === 'open') return switchBoard(id).then(closeDrawer);
+        if (x === 'ren') {
+          const name = await promptDialog({ title: 'Rename board', value: b.name, okLabel: 'Rename' });
+          if (name && name.trim() && name.trim() !== b.name) {
+            b.name = name.trim();
+            b.nameUpdatedAt = Date.now();
+            await saveIndex();
+            renderBoardSelector();
+            Sync.requestSync();
+          }
+          return;
+        }
+        if (id !== boardsIndex.activeId) await switchBoard(id);
+        if (x === 'tpl') return saveBoardAsTemplate();
+        if (x === 'del') return deleteBoard();
+        if (x === 'dup') {
+          const nid = uid('board');
+          const now = Date.now();
+          const idx = boardsIndex.boards.findIndex((y) => y.id === id);
+          boardsIndex.boards.splice(idx + 1, 0, { id: nid, name: `${b.name} copy`, createdAt: now, nameUpdatedAt: now });
+          boardsIndex.boards.forEach((y, i) => {
+            y.order = i;
+            y.orderUpdatedAt = now;
+          });
+          await DB.put('kv', boardKey(nid), blankBoardState({ layout: layoutOf(state) }));
+          await saveIndex();
+          await switchBoard(nid);
+          showToast('Layout copied to a new board (no notes)');
+        }
+      }
+    );
+  }
+  async function initSidebar() {
+    const p = await DB.get('kv', 'ui_prefs').catch(() => null);
+    if (p && typeof p === 'object') uiPrefs = { ...uiPrefs, ...p };
+    applySidebarPrefs();
+    const list = $('boardList');
+    let drag = null;
+    list.addEventListener('pointerdown', (e) => {
+      const r = e.target.closest('[data-board]');
+      if (!r || e.target.closest('[data-board-menu]') || e.button > 0) return;
+      drag = { id: r.dataset.board, el: r, sy: e.clientY, on: false, t: null };
+    });
+    document.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      if (!drag.on && Math.abs(e.clientY - drag.sy) < 6) return;
+      drag.on = true;
+      drag.el.classList.add('sb-dragging');
+      list.querySelectorAll('.sb-drop-above,.sb-drop-below').forEach((x) => x.classList.remove('sb-drop-above', 'sb-drop-below'));
+      const t = document.elementFromPoint(e.clientX, e.clientY);
+      const row = t && t.closest('#boardList [data-board]');
+      if (row && row !== drag.el) {
+        const r = row.getBoundingClientRect();
+        drag.t = row.dataset.board;
+        drag.after = e.clientY > r.top + r.height / 2;
+        row.classList.add(drag.after ? 'sb-drop-below' : 'sb-drop-above');
+      } else drag.t = null;
+    });
+    document.addEventListener('pointerup', () => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      list.querySelectorAll('.sb-drop-above,.sb-drop-below,.sb-dragging').forEach((x) => x.classList.remove('sb-drop-above', 'sb-drop-below', 'sb-dragging'));
+      if (!d.on) {
+        if (d.id !== boardsIndex.activeId) switchBoard(d.id);
+        closeDrawer();
+        return;
+      }
+      if (d.t) reorderBoards(d.id, d.t, d.after).then(() => showToast('Board order saved'));
+    });
+    list.addEventListener('keydown', (e) => {
+      const r = e.target.closest('[data-board]');
+      if (r && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        switchBoard(r.dataset.board).then(closeDrawer);
+      }
+    });
+    list.addEventListener('click', (e) => {
+      const m = e.target.closest('[data-board-menu]');
+      if (m) {
+        e.stopPropagation();
+        boardMenu(m.dataset.boardMenu, m);
+      }
+    });
+    $('sidebarCollapseBtn').addEventListener('click', toggleSidebar);
+    $('drawerBtn').addEventListener('click', toggleSidebar);
+    $('sideScrim').addEventListener('click', closeDrawer);
+    renderSidebar();
+  }
+
   // ==================== BOOT ====================
   async function boot() {
     cacheElements();
@@ -5344,6 +6221,8 @@
     await checkVersionChange();
     state = await loadState();
     await loadBookmarks();
+    await loadSettings();
+    await loadTemplates();
     purgeExpiredTrash(state);
     await saveIndex();
     await persistNow();
@@ -5358,6 +6237,11 @@
     initSyncUI();
     initV22UI();
     initBookmarks();
+    initBoardLayer();
+    initShortcuts();
+    initSettings();
+    initNewBoard();
+    await initSidebar();
     initDueDates();
     initReminders();
     await Sync.init();
@@ -5366,7 +6250,7 @@
     if (DB.isMemory) showToast('⚠️ Browser storage is blocked — changes will not be kept', null, 6000);
     else if (bootMessage) showToast(bootMessage, null, 4000);
     setTimeout(collectGarbageFiles, 4000);
-    window.__stickyboard = { get state() { return state; }, version: APP_VERSION, syncNow: () => Sync.syncNow(), merge: Sync._merge, get boards() { return boardsIndex; }, get bookmarks() { return bookmarks; }, gc: () => collectGarbageFiles() }; // handy for debugging & tests
+    window.__stickyboard = { get state() { return state; }, version: APP_VERSION, syncNow: () => Sync.syncNow(), merge: Sync._merge, get boards() { return boardsIndex; }, get bookmarks() { return bookmarks; }, get settings() { return settings; }, get templates() { return templates; }, switchBoard: (id) => switchBoard(id), gc: () => collectGarbageFiles() }; // handy for debugging & tests
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
