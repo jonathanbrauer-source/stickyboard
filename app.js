@@ -9,7 +9,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.6.0';
+  const APP_VERSION = '2.7.0';
   const LEGACY_STORAGE_KEY = 'stickyboard_studio_v1';
   const IS_EXTENSION = location.protocol === 'chrome-extension:';
   const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -375,7 +375,10 @@
   let saveTimer = null;
   const heldFileIds = new Set(); // attachment blobs kept alive while an Undo is possible
 
-  const FT_FIELDS = ['title', 'body', 'urgency', 'color', 'pos', 'z', 'compact', 'stickers', 'unreviewed', 'due'];
+  const FT_FIELDS = ['title', 'body', 'urgency', 'color', 'pos', 'z', 'compact', 'stickers', 'unreviewed', 'due', 'bookmarks'];
+  // Stamps that default to 0 when missing, so a note from an older app version never "wins" an empty value over a real one
+  const FT_ZERO_DEFAULT = new Set(['bookmarks']);
+  const cleanIdList = (list) => [...new Set((Array.isArray(list) ? list : []).map(String).filter(Boolean))].slice(0, 60);
   const timesMap = (obj) => {
     const out = {};
     if (obj && typeof obj === 'object') for (const [k, v] of Object.entries(obj)) if (Number(v) > 0) out[k] = Number(v);
@@ -402,7 +405,7 @@
     const created = Number(n.createdAt) || Number(n.updatedAt) || Date.now();
     const t0 = Number(n.updatedAt) || created;
     const ft = { ...(n.ft && typeof n.ft === 'object' ? n.ft : {}) };
-    FT_FIELDS.forEach((f) => (ft[f] = Number(ft[f]) || t0));
+    FT_FIELDS.forEach((f) => (ft[f] = Number(ft[f]) || (FT_ZERO_DEFAULT.has(f) ? 0 : t0)));
     return {
       ...n, // keep fields added by newer versions of the app
       id: String(n.id || uid('note')),
@@ -419,6 +422,7 @@
       unreviewed: !!n.unreviewed,
       due: n.due && Number(n.due.at) > 0 ? { at: Number(n.due.at), allDay: !!n.due.allDay } : null,
       autoUrgentFor: Number(n.autoUrgentFor) || 0,
+      bookmarks: cleanIdList(n.bookmarks), // ids of saved bookmarks shown in this note's Bookmarks box
       createdAt: created,
       updatedAt: t0,
       revivedAt: Number(n.revivedAt) || 0,
@@ -551,6 +555,7 @@
     state.pristine = false;
     saveState();
     Sync.requestSync();
+    History.record();
   }
   /** Record when each part of a note was edited, so devices can merge edits field by field. */
   function touch(note, ...fields) {
@@ -562,6 +567,359 @@
   function touchColumns() {
     state.columnsUpdatedAt = Date.now();
   }
+
+  // ==================== UNDO (↶ button · Ctrl/⌘+Z) ====================
+  /**
+   * Each burst of edits (one action, or typing until a short pause) becomes one undo step: a snapshot
+   * of the open board and the bookmark library before and after it. Undo puts back only what that step
+   * changed and nothing has changed since, with fresh edit times, so the undo syncs like any other edit.
+   */
+  const History = (() => {
+    const MAX_STEPS = 60;
+    const BURST_MS = 900;
+    // Bring-to-front (z) and the NEW badge change just by tapping a note, so they aren't undo steps.
+    const GROUP_KEYS = {
+      title: ['title', 'titleAuto'],
+      body: ['body'],
+      urgency: ['urgency', 'autoUrgentFor'],
+      color: ['color'],
+      pos: ['x', 'y'],
+      compact: ['compact'],
+      stickers: ['stickers'],
+      due: ['due'],
+      bookmarks: ['bookmarks'],
+    };
+    const VERB = { title: 'rename', body: 'edit', urgency: 'urgency of', color: 'colour of', pos: 'move', compact: 'glance view of', stickers: 'reaction on', due: 'due date of', bookmarks: 'bookmarks on' };
+    let steps = [];
+    let base = null;
+    let burst = null;
+    let quiet = 0;
+    let stateRef = null;
+
+    const sj = (v) => JSON.stringify(v === undefined ? null : v);
+    const clone = (v) => (v === undefined || v === null ? v ?? null : JSON.parse(JSON.stringify(v)));
+    const groupVal = (n, g) => sj(GROUP_KEYS[g].map((k) => (n[k] === undefined ? null : n[k])));
+    const layoutOf = (s) => ({ columns: s.columns || [], bgItems: s.bgItems || [] });
+    const bmBare = (x) => {
+      const { updatedAt, ...rest } = x || {};
+      return sj(rest);
+    };
+    const nameOf = (n) => `“${toTwentyCharSnippet(n.title || deriveTitle(n.body || '') || 'note')}”`;
+
+    function snap(s = stateRef) {
+      const notes = {};
+      s.notes.forEach((n) => (notes[n.id] = clone(n)));
+      return {
+        boardId: boardsIndex.activeId,
+        notes,
+        trash: (s.trash || []).map((t) => t.note.id),
+        links: clone(s.links || []),
+        layout: clone(layoutOf(s)),
+        globalCompact: !!s.globalCompact,
+        bm: bookmarks ? clone({ folders: bookmarks.folders, marks: bookmarks.marks }) : null,
+      };
+    }
+
+    /** A short name for what a step did ('' = nothing worth undoing). */
+    function describe(B, A) {
+      if (B.globalCompact !== A.globalCompact) return 'glance view';
+      let label = '';
+      let count = 0;
+      for (const id of new Set([...Object.keys(B.notes), ...Object.keys(A.notes)])) {
+        const b = B.notes[id];
+        const a = A.notes[id];
+        let what = '';
+        if (!b && a) what = B.trash.includes(id) ? `restore ${nameOf(a)}` : `new note ${nameOf(a)}`;
+        else if (b && !a) what = A.trash.includes(id) ? `trash ${nameOf(b)}` : `delete ${nameOf(b)}`;
+        else {
+          const g = Object.keys(GROUP_KEYS).find((k) => groupVal(b, k) !== groupVal(a, k));
+          if (g) what = `${VERB[g]} ${nameOf(a)}`;
+          else if (sj(b.attachments.map((x) => x.id).sort()) !== sj(a.attachments.map((x) => x.id).sort())) what = `files on ${nameOf(a)}`;
+        }
+        if (what) {
+          count++;
+          if (!label) label = what;
+        }
+      }
+      if (count > 1) label = /^move /.test(label) ? `move ${count} notes` : `changes to ${count} notes`;
+      const linkIds = (L) => sj(L.map((l) => l.id).sort());
+      if (!label && linkIds(B.links) !== linkIds(A.links)) label = 'strings';
+      if (!label && sj(B.layout) !== sj(A.layout)) label = 'board layout';
+      if (!label && B.bm && A.bm && sj(B.bm) !== sj(A.bm)) label = 'bookmarks';
+      return label;
+    }
+
+    function reset() {
+      if (burst) close();
+      stateRef = state;
+      base = state ? snap(state) : null;
+      paint();
+    }
+
+    function record() {
+      if (quiet || !state) return;
+      if (stateRef !== state || !base) return reset();
+      if (!burst) burst = { before: base, timer: 0 };
+      clearTimeout(burst.timer);
+      burst.timer = setTimeout(close, BURST_MS);
+      paint(true);
+    }
+
+    function close() {
+      if (!burst) return;
+      clearTimeout(burst.timer);
+      const before = burst.before;
+      burst = null;
+      const after = snap();
+      base = after;
+      const label = before.boardId === after.boardId ? describe(before, after) : '';
+      if (label) {
+        steps.push({ before, after, label, boardId: after.boardId });
+        if (steps.length > MAX_STEPS) steps.shift();
+      }
+      paint();
+    }
+
+    /** Changes that didn't come from you here (sync, other tabs, the Chrome bubble, due dates) aren't undo steps. */
+    function pause() {
+      if (burst) close();
+      quiet++;
+    }
+    function resume() {
+      quiet = Math.max(0, quiet - 1);
+      if (!quiet) {
+        if (stateRef === state && state) base = snap();
+        else reset();
+      }
+    }
+
+    // ---- putting a step back ----
+    function keepFile(a, now) {
+      const x = { ...clone(a), revivedAt: now + 1 };
+      cancelPurge(a.id);
+      if (purgedFileIds.has(a.id)) {
+        // already cleaned up (more than a few minutes ago): keep the entry, but the file itself is gone
+        x.hasData = false;
+        x.remote = false;
+        x.path = '';
+      }
+      return x;
+    }
+    function bringBack(b, now) {
+      const n = normalizeNote(clone(b));
+      FT_FIELDS.forEach((f) => (n.ft[f] = now));
+      n.revivedAt = now + 1;
+      n.updatedAt = now;
+      n.attachments = n.attachments.map((x) => keepFile(x, now));
+      n.zIndex = ++state.maxZ;
+      delete state.deletedNotes[n.id];
+      n.attachments.forEach((x) => delete state.deletedAtts[x.id]);
+      state.notes.push(n);
+    }
+    function dropNote(id, now) {
+      const i = state.notes.findIndex((n) => n.id === id);
+      if (i < 0) return;
+      const [n] = state.notes.splice(i, 1);
+      if (activeModalNoteId === id) {
+        activeModalNoteId = null;
+        els.noteModal.classList.add('hidden');
+        revokeModalUrls();
+      }
+      state.deletedNotes[id] = now;
+      purgeFilesLater(n.attachments);
+      state.links = (state.links || []).filter((l) => l.from !== id && l.to !== id);
+    }
+
+    function revert(step) {
+      const B = step.before;
+      const A = step.after;
+      const now = Date.now();
+      let any = false;
+      let layout = false;
+      let bmAny = false;
+
+      if (sj(B.layout) !== sj(A.layout) && sj(layoutOf(state)) === sj(A.layout)) {
+        state.columns = clone(B.layout.columns);
+        state.bgItems = clone(B.layout.bgItems);
+        touchColumns();
+        layout = any = true;
+      }
+      if (B.globalCompact !== A.globalCompact && !!state.globalCompact === A.globalCompact) {
+        state.globalCompact = B.globalCompact;
+        any = true;
+      }
+
+      for (const id of new Set([...Object.keys(B.notes), ...Object.keys(A.notes)])) {
+        const b = B.notes[id];
+        const a = A.notes[id];
+        const cur = findNote(id);
+        if (!b && a) {
+          // made (or restored from Trash) by this step → take it away again
+          if (!cur) continue;
+          if (B.trash.includes(id)) trashNote(id, { quiet: true });
+          else dropNote(id, now);
+          any = true;
+        } else if (b && !a) {
+          // trashed or deleted by this step → bring it back
+          if (cur) continue;
+          if ((state.trash || []).some((t) => t.note.id === id)) restoreFromTrash(id, { quiet: true });
+          else bringBack(b, now);
+          any = true;
+        } else if (b && a && cur) {
+          let hit = false;
+          for (const g of Object.keys(GROUP_KEYS)) {
+            if (groupVal(b, g) === groupVal(a, g) || groupVal(cur, g) !== groupVal(a, g)) continue;
+            GROUP_KEYS[g].forEach((k) => (cur[k] = clone(b[k] === undefined ? null : b[k])));
+            if (g === 'bookmarks') cur.bookmarks = cleanIdList(cur.bookmarks);
+            touch(cur, g);
+            hit = true;
+          }
+          const bIds = new Set(b.attachments.map((x) => x.id));
+          const aIds = new Set(a.attachments.map((x) => x.id));
+          a.attachments
+            .filter((x) => !bIds.has(x.id))
+            .forEach((x) => {
+              const i = cur.attachments.findIndex((y) => y.id === x.id);
+              if (i < 0) return;
+              const [gone] = cur.attachments.splice(i, 1);
+              state.deletedAtts[gone.id] = now;
+              purgeFilesLater([gone]);
+              hit = true;
+            });
+          b.attachments
+            .filter((x) => !aIds.has(x.id) && !cur.attachments.some((y) => y.id === x.id))
+            .forEach((x) => {
+              cur.attachments.push(keepFile(x, now));
+              delete state.deletedAtts[x.id];
+              hit = true;
+            });
+          if (hit) {
+            cur.updatedAt = now;
+            any = true;
+          }
+        }
+      }
+
+      // strings
+      const bL = new Map((B.links || []).map((l) => [l.id, l]));
+      const aL = new Map((A.links || []).map((l) => [l.id, l]));
+      for (const lid of aL.keys()) {
+        if (bL.has(lid) || !state.links.some((l) => l.id === lid)) continue;
+        state.links = state.links.filter((l) => l.id !== lid);
+        state.deletedLinks[lid] = now;
+        any = true;
+      }
+      for (const [lid, l] of bL) {
+        if (aL.has(lid) || state.links.some((x) => x.id === lid) || !findNote(l.from) || !findNote(l.to)) continue;
+        state.links.push({ ...clone(l), revivedAt: now + 1 });
+        delete state.deletedLinks[lid];
+        any = true;
+      }
+
+      // bookmark library
+      if (B.bm && A.bm && bookmarks && sj(B.bm) !== sj(A.bm)) {
+        for (const kind of ['marks', 'folders']) {
+          const bm = new Map(B.bm[kind].map((x) => [x.id, x]));
+          const am = new Map(A.bm[kind].map((x) => [x.id, x]));
+          for (const [xid, ax] of am) {
+            const cur = bookmarks[kind].find((x) => x.id === xid);
+            const bx = bm.get(xid);
+            if (!bx) {
+              if (!cur || xid === BM_INBOX) continue;
+              bookmarks[kind] = bookmarks[kind].filter((x) => x.id !== xid);
+              bookmarks.deleted[xid] = now;
+              bmAny = true;
+            } else if (cur && bmBare(bx) !== bmBare(ax) && bmBare(cur) === bmBare(ax)) {
+              Object.assign(cur, clone(bx), { updatedAt: now });
+              bmAny = true;
+            }
+          }
+          for (const [xid, bx] of bm) {
+            if (am.has(xid) || bookmarks[kind].some((x) => x.id === xid)) continue;
+            bookmarks[kind].push({ ...clone(bx), updatedAt: now + 1 });
+            delete bookmarks.deleted[xid];
+            bmAny = true;
+          }
+        }
+        if (bmAny) bookmarks = normalizeBookmarks(bookmarks);
+      }
+
+      if (any) {
+        state.maxZ = state.notes.reduce((m, n) => Math.max(m, n.zIndex || 0), 0);
+        changed();
+        if (layout) renderColumns();
+        syncGlanceLabel();
+        renderNotes();
+        refreshOpenModal();
+        updateTrashUI();
+      }
+      if (bmAny) bmChanged();
+      return any || bmAny;
+    }
+
+    function undo() {
+      if (burst) close();
+      if (stateRef !== state) reset();
+      let i = steps.length - 1;
+      while (i >= 0 && steps[i].boardId !== boardsIndex.activeId) i--;
+      if (i < 0) {
+        showToast('Nothing to undo');
+        return false;
+      }
+      const [step] = steps.splice(i, 1);
+      quiet++;
+      let did = false;
+      try {
+        did = revert(step);
+      } finally {
+        quiet--;
+      }
+      base = snap();
+      paint();
+      showToast(did ? `↶ Undid: ${step.label}` : `Couldn’t undo “${step.label}” — it was changed again since`);
+      return did;
+    }
+
+    function available() {
+      return steps.filter((s) => s.boardId === boardsIndex.activeId);
+    }
+    function paint(pending = false) {
+      const btn = $('undoBtn');
+      if (!btn) return;
+      const list = available();
+      const can = pending || !!burst || list.length > 0;
+      btn.disabled = !can;
+      btn.setAttribute('aria-disabled', String(!can));
+      const last = list[list.length - 1];
+      btn.title = burst ? 'Undo your last change (Ctrl/⌘+Z)' : last ? `Undo: ${last.label} (Ctrl/⌘+Z)` : 'Nothing to undo yet';
+      const fab = $('fabUndo');
+      if (fab) fab.classList.toggle('sb-off', !can);
+    }
+
+    return {
+      record,
+      reset,
+      pause,
+      resume,
+      undo,
+      paint,
+      /** Run a change that shouldn't become an undo step. */
+      external(fn) {
+        pause();
+        try {
+          return fn();
+        } finally {
+          resume();
+        }
+      },
+      sync() {
+        if (stateRef !== state) reset();
+      },
+      get size() {
+        return available().length + (burst ? 1 : 0);
+      },
+    };
+  })();
 
   async function collectGarbageFiles() {
     try {
@@ -580,12 +938,34 @@
     }
   }
 
+  // Removed files stay on the device for a few minutes so the Undo button can still bring them back
+  const FILE_HOLD_MS = 5 * 60 * 1000;
+  const pendingPurges = new Map(); // attachment id -> timer
   function purgeFilesLater(atts) {
-    atts.forEach((a) => heldFileIds.add(a.id));
-    return setTimeout(() => purgeFilesNow(atts), UNDO_MS + 500);
+    atts.forEach((a) => {
+      heldFileIds.add(a.id);
+      clearTimeout(pendingPurges.get(a.id));
+      pendingPurges.set(
+        a.id,
+        setTimeout(() => purgeFilesNow([a]), FILE_HOLD_MS)
+      );
+    });
+    return 0; // callers used to keep a timer; cancelPurge(id) is the way to keep a file now
   }
+  /** Keep a file that was about to be removed. Returns false if it's already gone from this device. */
+  function cancelPurge(attId) {
+    if (!pendingPurges.has(attId)) return false;
+    clearTimeout(pendingPurges.get(attId));
+    pendingPurges.delete(attId);
+    heldFileIds.delete(attId);
+    return true;
+  }
+  const purgedFileIds = new Set();
   function purgeFilesNow(atts) {
     atts.forEach((a) => {
+      purgedFileIds.add(a.id);
+      clearTimeout(pendingPurges.get(a.id));
+      pendingPurges.delete(a.id);
       heldFileIds.delete(a.id);
       DB.del('files', a.id).catch(() => {});
       if (a.remote && a.path) Sync.queueRemoteDelete(a.path);
@@ -599,7 +979,7 @@
     const nextAtts = new Set(next.notes.flatMap((n) => n.attachments.map((a) => a.id)));
     state.notes.forEach((n) => {
       if (!nextIds.has(n.id)) state.deletedNotes[n.id] = now;
-      purgeFilesNow(n.attachments.filter((a) => !nextAtts.has(a.id)));
+      purgeFilesLater(n.attachments.filter((a) => !nextAtts.has(a.id)));
     });
     next.notes.forEach((n) => {
       FT_FIELDS.forEach((f) => (n.ft[f] = now));
@@ -725,7 +1105,8 @@
       n.title.toLowerCase().includes(q) ||
       n.body.toLowerCase().includes(q) ||
       n.attachments.some((a) => a.name.toLowerCase().includes(q)) ||
-      n.stickers.some((st) => st === q)
+      n.stickers.some((st) => st === q) ||
+      noteMarks(n).some((m) => `${m.title} ${m.url}`.toLowerCase().includes(q))
     );
   };
   const matchesFilter = (n) => (state.filterUrgency === 'all' || n.urgency === state.filterUrgency) && matchesSearch(n);
@@ -856,6 +1237,7 @@
 
     // Content
     const content = el('div', 'note-content p-3 flex-1 flex flex-col gap-2 cursor-pointer');
+    const marks = noteMarks(note);
     content.addEventListener('dblclick', (e) => {
       if (!e.target.closest('button, a')) openNoteModal(note.id);
     });
@@ -878,8 +1260,27 @@
     } else {
       const bodyEl = el('div', 'note-body-scroll text-xs sm:text-[13px] leading-relaxed opacity-90 whitespace-pre-wrap break-words max-h-48 overflow-y-auto pr-1 select-text');
       if (note.body) appendRichText(bodyEl, note.body);
-      else bodyEl.textContent = 'Tap or double-click to write your note...';
-      content.appendChild(bodyEl);
+      else bodyEl.textContent = marks.length ? '' : 'Tap or double-click to write your note...';
+      if (note.body || !marks.length) content.appendChild(bodyEl);
+      if (marks.length) {
+        // the note's bookmarks, as tappable links
+        const list = el('div', 'nbm-card-list');
+        marks.slice(0, 3).forEach((m) => {
+          const d = domainOf(m.url);
+          const a = el('a', 'nbm-card-link');
+          a.href = m.url;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.title = `${m.title}\n${m.url}`;
+          const fav = el('span', 'nbm-card-fav', (d[0] || '?').toUpperCase());
+          fav.style.background = bmColorFor(d);
+          a.append(fav, el('span', 'nbm-card-t', m.title), el('span', 'nbm-card-d', d));
+          a.addEventListener('click', (e) => e.stopPropagation());
+          list.appendChild(a);
+        });
+        if (marks.length > 3) list.appendChild(el('span', 'nbm-card-more', `+${marks.length - 3} more bookmark${marks.length - 3 === 1 ? '' : 's'}`));
+        content.appendChild(list);
+      }
     }
 
     // Folder footer
@@ -898,6 +1299,16 @@
       e.stopPropagation();
       openNoteModal(note.id);
     });
+    if (marks.length) {
+      const bmBtn = el('button', 'shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg bg-black/5 hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/15 text-[11px] font-bold transition cursor-pointer', `🔖 ${marks.length}`);
+      bmBtn.type = 'button';
+      bmBtn.title = `${marks.length} bookmark${marks.length === 1 ? '' : 's'}: ${marks.map((m) => m.title).join(', ')}`;
+      bmBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openNoteModal(note.id, { focusBookmarks: true });
+      });
+      footer.append(bmBtn);
+    }
     footer.append(folderBtn); // files: open the folder, or drop files onto the note
     content.appendChild(footer);
     inner.appendChild(content);
@@ -1105,6 +1516,7 @@
       stickers: [],
       unreviewed: false,
       attachments: [],
+      bookmarks: [],
       createdAt: now,
       updatedAt: now,
       revivedAt: 0,
@@ -1129,12 +1541,11 @@
     state.deletedNotes[noteId] = Date.now();
     refreshCard(noteId);
     changed();
-    const timer = purgeFilesLater(note.attachments);
+    purgeFilesLater(note.attachments);
     showToast(`🗑 Deleted “${toTwentyCharSnippet(note.title)}”`, {
       label: 'Undo',
       onClick: () => {
-        clearTimeout(timer);
-        note.attachments.forEach((a) => heldFileIds.delete(a.id));
+        note.attachments.forEach((a) => cancelPurge(a.id));
         delete state.deletedNotes[note.id];
         note.revivedAt = Date.now();
         state.notes.splice(Math.min(idx, state.notes.length), 0, note);
@@ -1192,7 +1603,7 @@
 
   let modalIsNew = false;
 
-  function openNoteModal(noteId, { isNew = false } = {}) {
+  function openNoteModal(noteId, { isNew = false, focusBookmarks = false } = {}) {
     const note = findNote(noteId);
     if (!note) return;
     closeNoteMenu();
@@ -1214,8 +1625,12 @@
     renderModalPickers(note);
     renderModalDue(note);
     renderModalAttachments(note);
+    $('nbmInput').value = '';
+    nbmSetOpen(false);
+    renderNoteBookmarks();
     els.noteModal.classList.remove('hidden');
     if (isNew) setTimeout(() => els.modalBodyInput.focus(), 60);
+    if (focusBookmarks) setTimeout(() => $('modalBookmarksBox').scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
   }
 
   function closeNoteModal() {
@@ -1234,9 +1649,10 @@
       }
     }
     activeModalNoteId = null;
+    nbmSetOpen(false);
     els.noteModal.classList.add('hidden');
     revokeModalUrls();
-    if (note && modalIsNew && !note.title && !note.body.trim() && !note.attachments.length && !note.stickers.length) discardNote(id);
+    if (note && modalIsNew && !note.title && !note.body.trim() && !note.attachments.length && !note.stickers.length && !noteMarks(note).length) discardNote(id);
     else refreshCard(id);
     modalIsNew = false;
     persistNow(); // save straight away when the editor closes
@@ -1377,12 +1793,11 @@
     changed();
     refreshCard(note.id);
     if (activeModalNoteId === note.id) renderModalAttachments(note);
-    const timer = purgeFilesLater([att]);
+    purgeFilesLater([att]);
     showToast(`Removed ${toTwentyCharSnippet(att.name)}`, {
       label: 'Undo',
       onClick: () => {
-        clearTimeout(timer);
-        heldFileIds.delete(att.id);
+        cancelPurge(att.id);
         delete state.deletedAtts[att.id];
         att.revivedAt = Date.now();
         const live = findNote(note.id) || note;
@@ -1641,6 +2056,7 @@
   }
 
   function renderAll(resetScroll = false) {
+    History.sync(); // a different board (or a fresh copy) is on screen: start its undo history
     applyTheme();
     syncFilterButtons();
     syncGlanceLabel();
@@ -1659,6 +2075,17 @@
     document.addEventListener('pointerdown', (e) => (lastPointerType = e.pointerType || 'mouse'), true);
 
     $('addNoteBtn').addEventListener('click', () => createNewNote());
+    $('undoBtn').addEventListener('click', () => History.undo());
+    $('fabUndo').addEventListener('click', () => History.undo());
+    // Ctrl/⌘+Z undoes the last board change (inside a text box it still undoes your typing)
+    document.addEventListener('keydown', (e) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || (e.key || '').toLowerCase() !== 'z') return;
+      const t = e.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (!els.confirmModal.classList.contains('hidden')) return;
+      e.preventDefault();
+      History.undo();
+    });
     $('addColumnBtn').addEventListener('click', addColumn);
 
     $('toggleAllViewBtn').addEventListener('click', () => {
@@ -1909,6 +2336,7 @@
       stickers: ['stickers'],
       unreviewed: ['unreviewed'],
       due: ['due'],
+      bookmarks: ['bookmarks'],
     };
 
     let cfg = null;
@@ -2274,8 +2702,10 @@
       }
       markLocal(m.notes);
       const columnsChanged = canon(state.columns) !== canon(m.columns);
+      History.pause();
       Object.assign(state, m);
       state.maxZ = state.notes.reduce((mx, n) => Math.max(mx, n.zIndex || 0), 0);
+      History.resume();
       saveState();
       setTimeout(checkDueDates, 0);
       if (columnsChanged) renderColumns();
@@ -3495,6 +3925,14 @@
       return;
     }
     if (!taken.length) return;
+    History.pause();
+    try {
+      await placeQuickNotes(taken);
+    } finally {
+      History.resume();
+    }
+  }
+  async function placeQuickNotes(taken) {
     let here = 0;
     const others = new Map();
     for (const item of taken) {
@@ -3557,6 +3995,12 @@
       out.push(`### ${u.emoji} ${n.title || 'Untitled Note'}${n.stickers && n.stickers.length ? '  ' + n.stickers.join(' ') : ''}`);
       out.push(`_${u.label.charAt(0)}${u.label.slice(1).toLowerCase()} · ${(NOTE_COLORS[n.color] || {}).name || n.color} · created ${new Date(n.createdAt).toLocaleDateString()}${n.due ? ` · 📅 due ${formatDueFull(n.due)}` : ''}_`, '');
       if (n.body.trim()) out.push(n.body.trim(), '');
+      const marks = bookmarks ? (n.bookmarks || []).map((id) => bmGet(id)).filter(Boolean) : [];
+      if (marks.length) {
+        out.push('**Bookmarks:**');
+        marks.forEach((m) => out.push(`- [${m.title.replace(/[[\]]/g, '')}](${m.url})`));
+        out.push('');
+      }
       if (n.attachments.length) {
         out.push('**Files:**');
         n.attachments.forEach((a) => {
@@ -4137,6 +4581,7 @@
     renderModalPickers(note);
     if (document.activeElement !== $('modalDueDate') && document.activeElement !== $('modalDueTime')) renderModalDue(note);
     renderModalAttachments(note);
+    renderNoteBookmarks();
   }
 
   // ==================== BOOKMARKS (sidebar library · synced as bookmarks.json) ====================
@@ -4260,6 +4705,7 @@
   }
 
   async function bmChanged() {
+    History.record();
     renderBookmarks();
     await persistBookmarks();
     if (tabChannel) tabChannel.postMessage({ type: 'bookmarks-saved', from: TAB_ID });
@@ -4270,7 +4716,7 @@
   /** Merged copy from GitHub or another tab. */
   async function applyBookmarks(next) {
     if (bmSame(next, bookmarks)) return false;
-    bookmarks = next;
+    History.external(() => (bookmarks = next));
     await persistBookmarks();
     renderBookmarks();
     return true;
@@ -4297,7 +4743,11 @@
     return `<span class="${cls}" style="background:${bmColorFor(d)}">${bmEsc((d[0] || '?').toUpperCase())}</span>`;
   };
   const bmMeta = (m) => `${bmEsc(domainOf(m.url))} · saved ${bmSavedLabel(m.createdAt)} · ${bmEsc(bmF(m.folder).name)}`;
-  const bmPin = (m) => (m.note ? `<button class="bm-pin" data-bm-goto="${bmEsc(m.note.boardId)}|${bmEsc(m.note.noteId)}">📌 On “${bmEsc(m.note.title || 'a note')}”${m.note.boardId !== boardsIndex.activeId ? ` · ${bmEsc(boardName(m.note.boardId))}` : ''}</button>` : '');
+  const bmPin = (m) => {
+    if (!m.note) return '';
+    const more = state ? state.notes.filter((n) => n.id !== m.note.noteId && (n.bookmarks || []).includes(m.id)).length : 0;
+    return `<button class="bm-pin" data-bm-goto="${bmEsc(m.note.boardId)}|${bmEsc(m.note.noteId)}">📌 On “${bmEsc(m.note.title || 'a note')}”${more ? ` +${more} more` : ''}${m.note.boardId !== boardsIndex.activeId ? ` · ${bmEsc(boardName(m.note.boardId))}` : ''}</button>`;
+  };
   const bmRow = (m, hl = false) => `<div class="bm-lrow" data-bm-drag="${m.id}" data-bm-drop-tile="${m.id}">${bmFav(m)}<div class="bm-min"><a class="bm-title" href="${bmEsc(m.url)}" target="_blank" rel="noopener noreferrer" data-bm-open="${m.id}">${hl ? bmHl(m.title) : bmEsc(m.title)}</a><div class="bm-meta">${bmMeta(m)}</div>
     ${m.tags.length ? `<div class="bm-tags">${m.tags.map((t) => `<span class="bm-tag">${bmEsc(t)}</span>`).join('')}</div>` : ''}${bmPin(m)}</div>
     <button class="bm-more" data-bm-more="${m.id}" aria-label="Options for ${bmEsc(m.title)}">⋯</button></div>`;
@@ -4358,6 +4808,7 @@
   }
 
   function renderBookmarks() {
+    onBookmarkLibraryChange();
     const panel = $('bmPanel');
     if (!panel || !bookmarks) return;
     $('bmCount').textContent = bookmarks.marks.length;
@@ -4438,22 +4889,27 @@
     bmChanged();
   }
 
+  /** Dropping a bookmark on a note (or “Attach to a note”) puts it in that note's Bookmarks box. */
   function bmAttach(id, noteId) {
     const m = bmGet(id);
     const n = findNote(noteId);
     if (!m || !n) return;
-    if (!n.body.includes(m.url)) {
-      n.body = `${n.body}${n.body.trim() ? '\n\n' : ''}🔗 [${m.title.replace(/[[\]]/g, '')}](${m.url})`;
-      if (n.titleAuto) n.title = deriveTitle(n.body) || n.title;
-      touch(n, 'body', ...(n.titleAuto ? ['title'] : []));
-      changed();
-      refreshCard(n.id);
+    if (noteMarks(n).some((x) => x.id === m.id)) {
+      flashNote(n.id);
+      return showToast('That bookmark is already on this note');
     }
-    m.note = { boardId: boardsIndex.activeId, noteId: n.id, title: n.title || deriveTitle(n.body) || 'note' };
-    m.updatedAt = Date.now();
-    bmChanged();
+    n.bookmarks = cleanIdList([...(n.bookmarks || []), m.id]);
+    touch(n, 'bookmarks');
+    changed();
+    refreshCard(n.id);
+    // the panel's 📌 keeps pointing at the first note it was put on (unless that note is gone)
+    if (!m.note || (m.note.boardId === boardsIndex.activeId && !findNote(m.note.noteId))) {
+      m.note = pinFor(n);
+      m.updatedAt = Date.now();
+      bmChanged();
+    } else renderBookmarks();
     flashNote(n.id);
-    showToast(`📌 Attached to “${m.note.title}”`);
+    showToast(`📌 Added to “${toTwentyCharSnippet(n.title || deriveTitle(n.body) || 'note')}”`);
   }
 
   function bmDelete(id) {
@@ -4939,6 +5395,319 @@
     renderBookmarks();
   }
 
+  // ==================== NOTE BOOKMARKS BOX (in the note editor, between the text and the files) ====================
+  /**
+   * A note's bookmarks are the ids in note.bookmarks (added with the box, synced per note) plus any bookmark
+   * saved "onto" the note from the Chrome bubble or the iPhone share sheet (bookmark.note points at it).
+   */
+  function noteMarks(note, boardId = boardsIndex.activeId) {
+    if (!bookmarks || !note) return [];
+    const out = [];
+    const seen = new Set();
+    for (const id of note.bookmarks || []) {
+      const m = bmGet(id);
+      if (m && !seen.has(m.id)) {
+        seen.add(m.id);
+        out.push(m);
+      }
+    }
+    for (const m of bookmarks.marks) {
+      if (!seen.has(m.id) && m.note && m.note.noteId === note.id && m.note.boardId === boardId) {
+        seen.add(m.id);
+        out.push(m);
+      }
+    }
+    return out;
+  }
+  const urlKey = (u) => {
+    try {
+      const x = new URL(u);
+      return `${x.hostname.replace(/^www\./, '').toLowerCase()}${x.pathname.replace(/\/+$/, '')}${x.search}`;
+    } catch (_) {
+      return String(u || '');
+    }
+  };
+  /** "pricing sheet https://acme.com/p" → { url, title: 'pricing sheet' }. Also accepts a bare acme.com/p. */
+  function parseLinkInput(text) {
+    const t = String(text || '').trim();
+    const m = t.match(/https?:\/\/[^\s<>"]+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s<>"]*)?/i);
+    if (!m) return null;
+    const raw = m[0].replace(/[),.;!?]+$/, '');
+    const url = safeHttpUrl(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    if (!url || !domainOf(url) || /@/.test(t.slice(Math.max(0, m.index - 1), m.index + 1))) return null;
+    const title = `${t.slice(0, m.index)} ${t.slice(m.index + m[0].length)}`.replace(/\s+/g, ' ').trim();
+    return { url, title };
+  }
+  const pinFor = (note) => ({ boardId: boardsIndex.activeId, noteId: note.id, title: note.title || deriveTitle(note.body) || 'note' });
+
+  function addMarkToNote(note, m, { quiet = false } = {}) {
+    if (!note || !m) return;
+    if (noteMarks(note).some((x) => x.id === m.id)) {
+      if (!quiet) showToast('That bookmark is already on this note');
+      return;
+    }
+    note.bookmarks = cleanIdList([...(note.bookmarks || []), m.id]);
+    touch(note, 'bookmarks');
+    changed();
+    refreshCard(note.id);
+    if (!m.note || (m.note.boardId === boardsIndex.activeId && !findNote(m.note.noteId))) {
+      m.note = pinFor(note);
+      m.updatedAt = Date.now();
+      bmChanged();
+    } else renderBookmarks();
+    renderNoteBookmarks();
+    if (!quiet) showToast(`🔖 Added “${toTwentyCharSnippet(m.title)}” to this note`);
+  }
+
+  function removeMarkFromNote(note, id) {
+    const m = bmGet(id);
+    let did = false;
+    if ((note.bookmarks || []).includes(id)) {
+      note.bookmarks = note.bookmarks.filter((x) => x !== id);
+      touch(note, 'bookmarks');
+      changed();
+      refreshCard(note.id);
+      did = true;
+    }
+    if (m && m.note && m.note.noteId === note.id) {
+      // point the bookmark at another note it's on (on this board), or at none
+      const other = state.notes.find((n) => n.id !== note.id && (n.bookmarks || []).includes(id));
+      m.note = other ? pinFor(other) : null;
+      m.updatedAt = Date.now();
+      bmChanged();
+      did = true;
+    }
+    renderNoteBookmarks();
+    if (did) showToast(`Took “${toTwentyCharSnippet(m ? m.title : 'bookmark')}” off this note (still saved)`, { label: 'Undo', onClick: () => History.undo() });
+  }
+
+  function newMarkForNote(note, { url, title }) {
+    const existing = bookmarks.marks.find((x) => urlKey(x.url) === urlKey(url));
+    if (existing) {
+      addMarkToNote(note, existing, { quiet: true });
+      showToast(`🔖 Already saved as “${toTwentyCharSnippet(existing.title)}” — added to this note`);
+      return;
+    }
+    const now = Date.now();
+    const m = { id: uid('bm'), title: (title || domainOf(url)).slice(0, 300), url, pageTitle: '', folder: BM_INBOX, tags: [], note: pinFor(note), order: now, createdAt: now, updatedAt: now };
+    bookmarks.marks.unshift(m);
+    note.bookmarks = cleanIdList([...(note.bookmarks || []), m.id]);
+    touch(note, 'bookmarks');
+    changed();
+    refreshCard(note.id);
+    bmChanged();
+    renderNoteBookmarks();
+    showToast('🔖 Saved in To sort — pick its folder below');
+  }
+
+  async function fileMarkInFolder(id, value, select) {
+    if (value !== '__new') return bmMove(id, value);
+    const name = await promptDialog({ title: 'New folder', message: 'Name the folder for this bookmark.', value: '', placeholder: 'e.g. Suppliers', okLabel: 'Create Folder' });
+    const v = (name || '').trim().replace(/\s+/g, ' ');
+    if (!v) {
+      if (select) select.value = bmFolderOf(bmGet(id) || { folder: BM_INBOX });
+      return;
+    }
+    let f = bookmarks.folders.find((x) => x.name.toLowerCase() === v.toLowerCase());
+    if (!f) {
+      const now = Date.now();
+      const i = bookmarks.folders.length;
+      f = { id: uid('fld'), name: v.slice(0, 40), color: BM_COLORS[i % BM_COLORS.length], icon: BM_ICONS[i % BM_ICONS.length], createdAt: now, updatedAt: now };
+      bookmarks.folders.push(f);
+    }
+    const m = bmGet(id);
+    if (m) {
+      m.folder = f.id;
+      m.updatedAt = Date.now();
+    }
+    await bmChanged();
+    showToast(`Filed in ${f.name}`);
+  }
+
+  // ---- the box ----
+  let nbmActive = -1;
+  let nbmOptions = []; // [{kind:'add'|'new', id?, link?}]
+
+  function renderNoteBookmarks() {
+    const box = $('modalBookmarksBox');
+    if (!box) return;
+    const note = findNote(activeModalNoteId);
+    if (!note || !bookmarks) return;
+    const marks = noteMarks(note);
+    $('modalBmCount').textContent = marks.length;
+    $('modalBmCount').classList.toggle('nbm-zero', !marks.length);
+    const rows = $('nbmRows');
+    if (!marks.length) {
+      rows.innerHTML = `<div class="nbm-empty">No bookmarks on this note yet. Pick a saved one above, or paste a link to save a new one.</div>`;
+    } else {
+      const folderOpts = (cur) =>
+        bookmarks.folders.map((f) => `<option value="${bmEsc(f.id)}"${f.id === cur ? ' selected' : ''}>${bmEsc(`${f.icon} ${f.name}`)}</option>`).join('') + `<option value="__new">＋ New folder…</option>`;
+      rows.innerHTML = marks
+        .map((m) => {
+          const d = domainOf(m.url);
+          const fid = bmFolderOf(m);
+          return `<div class="nbm-row" data-nbm-row="${bmEsc(m.id)}">${bmFav(m, 'bm-fav nbm-fav')}<div class="nbm-min"><a class="nbm-title" href="${bmEsc(m.url)}" target="_blank" rel="noopener noreferrer" title="${bmEsc(m.url)}">${bmEsc(m.title)}</a><div class="nbm-meta">${bmEsc(d)}</div></div>
+            <label class="nbm-fold" title="Folder"><span class="bm-sw" style="background:${bmF(fid).color}"></span><select data-nbm-folder="${bmEsc(m.id)}" aria-label="Folder for ${bmEsc(m.title)}">${folderOpts(fid)}</select></label>
+            <button type="button" class="nbm-x" data-nbm-remove="${bmEsc(m.id)}" title="Take off this note (stays in your bookmarks)" aria-label="Take ${bmEsc(m.title)} off this note">✕</button></div>`;
+        })
+        .join('');
+    }
+    if (!$('nbmList').classList.contains('hidden')) renderNbmList();
+  }
+
+  function nbmSetOpen(open) {
+    const list = $('nbmList');
+    list.classList.toggle('hidden', !open);
+    $('nbmInput').setAttribute('aria-expanded', String(open));
+    $('nbmCombo').classList.toggle('nbm-open', open);
+    if (open) renderNbmList();
+    else {
+      nbmActive = -1;
+      $('nbmInput').removeAttribute('aria-activedescendant');
+    }
+  }
+
+  function renderNbmList() {
+    const note = findNote(activeModalNoteId);
+    if (!note || !bookmarks) return;
+    const q = $('nbmInput').value.trim();
+    const ql = q.toLowerCase();
+    const onNote = new Set(noteMarks(note).map((m) => m.id));
+    const link = parseLinkInput(q);
+    const sameUrl = link ? bookmarks.marks.find((m) => urlKey(m.url) === urlKey(link.url)) : null;
+    const hit = (m) => !ql || `${m.title} ${m.pageTitle} ${m.url} ${m.tags.join(' ')} ${bmF(m.folder).name}`.toLowerCase().includes(ql) || (sameUrl && sameUrl.id === m.id);
+    const avail = bookmarks.marks.filter((m) => !onNote.has(m.id) && hit(m));
+    nbmOptions = [];
+    let html = '';
+    if (link && !sameUrl) {
+      nbmOptions.push({ kind: 'new', link });
+      html += `<button type="button" role="option" id="nbmOpt0" class="nbm-opt nbm-new" data-nbm-i="0"><span class="nbm-plus">＋</span><span class="nbm-min"><span class="nbm-otitle">Save as a new bookmark</span><span class="nbm-meta">${bmEsc(link.title ? `${link.title} · ` : '')}${bmEsc(domainOf(link.url) + new URL(link.url).pathname.replace(/\/$/, ''))}</span></span></button>`;
+    }
+    for (const f of bookmarks.folders) {
+      const inF = avail.filter((m) => bmFolderOf(m) === f.id);
+      if (!inF.length) continue;
+      html += `<div class="nbm-grp" role="presentation"><span class="bm-sw" style="background:${f.color}"></span>${bmEsc(`${f.icon} ${f.name}`)}</div>`;
+      for (const m of inF) {
+        const i = nbmOptions.length;
+        nbmOptions.push({ kind: 'add', id: m.id });
+        html += `<button type="button" role="option" id="nbmOpt${i}" class="nbm-opt" data-nbm-i="${i}">${bmFav(m, 'bm-fav nbm-fav')}<span class="nbm-min"><span class="nbm-otitle">${bmHlIn(m.title, q)}</span><span class="nbm-meta">${bmHlIn(domainOf(m.url), q)}${m.note && m.note.noteId !== note.id ? ` · 📌 ${bmEsc(m.note.title || 'a note')}` : ''}</span></span></button>`;
+      }
+    }
+    if (!nbmOptions.length) {
+      html += `<div class="nbm-none">${
+        !bookmarks.marks.length
+          ? 'No saved bookmarks yet — paste a link here to save your first one.'
+          : sameUrl && onNote.has(sameUrl.id)
+            ? 'That link is already on this note.'
+            : q
+              ? `No saved bookmark matches “${bmEsc(q)}”. Paste a full link (https://…) to save a new one.`
+              : 'Every saved bookmark is already on this note.'
+      }</div>`;
+    }
+    const list = $('nbmList');
+    list.innerHTML = html;
+    if (nbmActive >= nbmOptions.length) nbmActive = nbmOptions.length - 1;
+    if (q && nbmActive < 0 && nbmOptions.length) nbmActive = 0;
+    paintNbmActive();
+  }
+  const bmHlIn = (s, q) => {
+    const e = bmEsc(s);
+    if (!q) return e;
+    const k = bmEsc(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return e.replace(new RegExp(k, 'gi'), (x) => `<mark>${x}</mark>`);
+  };
+  function paintNbmActive() {
+    const list = $('nbmList');
+    list.querySelectorAll('.nbm-opt').forEach((b) => b.setAttribute('aria-selected', String(Number(b.dataset.nbmI) === nbmActive)));
+    const cur = $(`nbmOpt${nbmActive}`);
+    if (cur) {
+      $('nbmInput').setAttribute('aria-activedescendant', cur.id);
+      cur.scrollIntoView({ block: 'nearest' });
+    } else $('nbmInput').removeAttribute('aria-activedescendant');
+  }
+  function pickNbm(i) {
+    const note = findNote(activeModalNoteId);
+    const o = nbmOptions[i];
+    if (!note || !o) return;
+    if (o.kind === 'new') newMarkForNote(note, o.link);
+    else addMarkToNote(note, bmGet(o.id));
+    $('nbmInput').value = '';
+    nbmSetOpen(false);
+  }
+
+  function initNoteBookmarks() {
+    const input = $('nbmInput');
+    if (!input) return;
+    if (window.matchMedia && matchMedia('(max-width: 640px)').matches) input.placeholder = 'Pick a bookmark or paste a link';
+    input.addEventListener('focus', () => nbmSetOpen(true));
+    input.addEventListener('input', () => {
+      nbmActive = -1;
+      nbmSetOpen(true);
+    });
+    input.addEventListener('keydown', (e) => {
+      const open = !$('nbmList').classList.contains('hidden');
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!open) return nbmSetOpen(true);
+        if (!nbmOptions.length) return;
+        nbmActive = (nbmActive + (e.key === 'ArrowDown' ? 1 : -1) + nbmOptions.length) % nbmOptions.length;
+        paintNbmActive();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (open && nbmActive >= 0) pickNbm(nbmActive);
+        else if (open && nbmOptions.length === 1) pickNbm(0);
+      } else if (e.key === 'Escape') {
+        if (open || input.value) {
+          e.preventDefault();
+          e.stopPropagation(); // don't close the note
+          input.value = '';
+          nbmSetOpen(false);
+        }
+      } else if (e.key === 'Tab') nbmSetOpen(false);
+    });
+    $('nbmToggle').addEventListener('click', () => {
+      const open = $('nbmList').classList.contains('hidden');
+      nbmSetOpen(open);
+      if (open) input.focus({ preventScroll: true });
+    });
+    // keep focus in the input while tapping an option, then pick it
+    $('nbmList').addEventListener('pointerdown', (e) => e.target.closest('.nbm-opt') && e.preventDefault());
+    $('nbmList').addEventListener('click', (e) => {
+      const b = e.target.closest('.nbm-opt');
+      if (b) pickNbm(Number(b.dataset.nbmI));
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (!$('nbmCombo').contains(e.target)) nbmSetOpen(false);
+    });
+    const rows = $('nbmRows');
+    rows.addEventListener('click', (e) => {
+      const x = e.target.closest('[data-nbm-remove]');
+      const note = findNote(activeModalNoteId);
+      if (x && note) removeMarkFromNote(note, x.dataset.nbmRemove);
+    });
+    rows.addEventListener('change', (e) => {
+      const s = e.target.closest('[data-nbm-folder]');
+      if (s) fileMarkInFolder(s.dataset.nbmFolder, s.value, s);
+    });
+  }
+
+  /** The bookmark library changed: refresh the open editor's box and any card showing those bookmarks. */
+  let nbmLibSig = '';
+  let nbmLibNotes = new Set();
+  function onBookmarkLibraryChange() {
+    if (!bookmarks || !state) return;
+    const sig = JSON.stringify([boardsIndex.activeId, bookmarks.marks.map((m) => [m.id, m.title, m.url, m.folder, m.note && m.note.boardId, m.note && m.note.noteId])]);
+    if (sig === nbmLibSig) return;
+    nbmLibSig = sig;
+    if (activeModalNoteId) renderNoteBookmarks();
+    const now = new Set();
+    bookmarks.marks.forEach((m) => m.note && m.note.boardId === boardsIndex.activeId && now.add(m.note.noteId));
+    state.notes.forEach((n) => (n.bookmarks || []).length && now.add(n.id));
+    if (!currentDrag) new Set([...nbmLibNotes, ...now]).forEach((id) => findNote(id) && refreshCard(id));
+    nbmLibNotes = now;
+  }
+
   // ==================== DUE DATES (turn Urgent within 3 days · phone reminders) ====================
   const DAY_MS = 864e5;
   const DUE_URGENT_DAYS = 3;
@@ -4993,8 +5762,11 @@
     const before = state.notes.filter((n) => n.urgency === 'urgent').length;
     const touched = state.notes.filter((n) => dueSoon(n) && n.autoUrgentFor !== n.due.at).map((n) => n.id);
     if (!touched.length) return;
-    const hit = applyDueUrgency();
-    changed();
+    let hit = [];
+    History.external(() => {
+      hit = applyDueUrgency();
+      changed(); // automatic, so not an undo step
+    });
     touched.forEach(refreshCard);
     if (activeModalNoteId && touched.includes(activeModalNoteId)) renderModalPickers(findNote(activeModalNoteId));
     if (hit.length && state.notes.filter((n) => n.urgency === 'urgent').length > before)
@@ -6237,6 +7009,7 @@
     initSyncUI();
     initV22UI();
     initBookmarks();
+    initNoteBookmarks();
     initBoardLayer();
     initShortcuts();
     initSettings();
@@ -6250,7 +7023,7 @@
     if (DB.isMemory) showToast('⚠️ Browser storage is blocked — changes will not be kept', null, 6000);
     else if (bootMessage) showToast(bootMessage, null, 4000);
     setTimeout(collectGarbageFiles, 4000);
-    window.__stickyboard = { get state() { return state; }, version: APP_VERSION, syncNow: () => Sync.syncNow(), merge: Sync._merge, get boards() { return boardsIndex; }, get bookmarks() { return bookmarks; }, get settings() { return settings; }, get templates() { return templates; }, switchBoard: (id) => switchBoard(id), gc: () => collectGarbageFiles() }; // handy for debugging & tests
+    window.__stickyboard = { get state() { return state; }, version: APP_VERSION, syncNow: () => Sync.syncNow(), merge: Sync._merge, get boards() { return boardsIndex; }, get bookmarks() { return bookmarks; }, get settings() { return settings; }, get templates() { return templates; }, switchBoard: (id) => switchBoard(id), gc: () => collectGarbageFiles(), undo: () => History.undo(), markdown: () => boardToMarkdown(state, boardName(boardsIndex.activeId)) }; // handy for debugging & tests
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

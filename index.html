@@ -50,6 +50,8 @@
         <span class="sb-kbd sb-kbd-hint" data-kbd-for="note"></span>
       </button>
 
+      <button id="undoBtn" type="button" disabled aria-disabled="true" class="sb-undo shrink-0 flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Nothing to undo yet" aria-label="Undo the last change"><span class="sb-undo-ic" aria-hidden="true">↶</span><span>Undo</span></button>
+
       <button id="addColumnBtn" class="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Add subject column header">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7" /></svg>
         <span class="hidden min-[1500px]:inline">Column</span>
@@ -146,6 +148,7 @@
 
   <div id="sideScrim" class="sb-scrim hidden"></div>
   <button id="fabNewNote" class="sb-fab" aria-label="New note">＋</button>
+  <button id="fabUndo" type="button" class="sb-fab-undo sb-off" aria-label="Undo the last change">↶ Undo</button>
   <div id="nbPopover" class="nb-pop hidden" role="menu" aria-label="New board">
     <div class="nb-lbl">New board from a template</div>
     <div id="nbTemplates"></div>
@@ -179,6 +182,9 @@
               <div class="sb-in"><p>Reminders arrive 3 days before a note is due and when it's due, between 6 AM and midnight.</p>
                 <ol><li>On your iPhone, open StickyBoard from its Home Screen icon.</li><li>Settings → Instructions → Phone reminders → <b>Turn on</b>, then Allow.</li><li>Send a test to check it works.</li></ol>
                 <button type="button" class="sb-btn" id="remindersMenuBtn">Open phone reminders</button></div></div>
+            <div class="sb-sub-sec"><button type="button" class="sb-sub-head">📱 iPhone share sheet (Scriptable)</button>
+              <div class="sb-in"><p>Send a web page or a downloaded file from any app's Share button straight to a board, as a new note (pages also become bookmarks).</p>
+                <ol><li>Install the free <b>Scriptable</b> app and add the <b>StickyBoard Share</b> script.</li><li>In the script's settings (ⓘ) turn on <b>Share Sheet Inputs</b>: URLs, file URLs, images and text.</li><li>First run asks for your GitHub access code (same kind as for sync), saved in the iPhone Keychain.</li><li>Then Share → Scriptable → StickyBoard Share, pick the board (and folder for a bookmark).</li></ol></div></div>
             <div class="sb-sub-sec"><button type="button" class="sb-sub-head">🧩 Chrome extension</button>
               <div class="sb-in"><p>To update: unzip the new version over your extension folder, then click ↻ on StickyBoard in chrome://extensions. Each install connects to sync separately. The bubble's shortcut (Alt+Shift+S) is changed at chrome://extensions/shortcuts.</p></div></div>
           </div>
@@ -309,6 +315,24 @@
             <button type="button" data-fmt="indent" title="Indent (Tab)" class="fmt-btn h-8 min-w-[2rem] px-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs text-slate-700 dark:text-slate-200 cursor-pointer font-semibold">⇥</button>
           </div>
           <textarea id="modalBodyInput" rows="7" placeholder="Write your note… The title fills itself in from the first few words. **bold**, *italic*, • lists, Tab to indent." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+        </div>
+
+        <!-- Bookmarks on this note: pick a saved one or paste a link -->
+        <div id="modalBookmarksBox" class="nbm-box">
+          <div class="nbm-head">
+            <span class="text-lg" aria-hidden="true">🔖</span>
+            <div class="nbm-ht">
+              <h3>Bookmarks <span id="modalBmCount" class="nbm-count nbm-zero">0</span></h3>
+              <p>Saved links for this note. Ones you save from Chrome or your iPhone land here too.</p>
+            </div>
+          </div>
+          <div id="nbmCombo" class="nbm-combo">
+            <span class="nbm-search" aria-hidden="true">🔍</span>
+            <input id="nbmInput" type="text" role="combobox" aria-label="Add a bookmark: type to find a saved one, or paste a link" aria-expanded="false" aria-controls="nbmList" aria-autocomplete="list" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="Pick a saved bookmark or paste a link…" />
+            <button type="button" id="nbmToggle" class="nbm-tog" aria-label="Show saved bookmarks" title="Show saved bookmarks">▾</button>
+            <div id="nbmList" class="nbm-list hidden" role="listbox" aria-label="Saved bookmarks"></div>
+          </div>
+          <div id="nbmRows" class="nbm-rows"></div>
         </div>
 
         <div class="rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-4">
