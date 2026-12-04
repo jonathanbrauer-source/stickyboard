@@ -20,7 +20,7 @@
 <body class="h-dvh w-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-200">
 
   <!-- ==================== TOP CONTROL BAR ==================== -->
-  <header class="safe-top safe-x z-50 flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-2 pb-2.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-sm">
+  <header id="topBar" class="sec-top safe-top safe-x z-50 flex flex-wrap items-center gap-x-2 gap-y-2 pb-2.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-sm">
 
     <!-- Brand & Quick Stats -->
     <div class="order-1 flex items-center gap-2.5 min-w-0 sm:shrink-0">
@@ -33,15 +33,26 @@
       <div class="min-w-0">
         <div class="flex items-center gap-2">
           <h1 class="sb-brand text-base sm:text-lg font-extrabold tracking-tight leading-none">StickyBoard</h1>
-          <span id="curBoardName" class="sb-curname text-base font-extrabold truncate"></span>
-          <span id="noteCountBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 whitespace-nowrap">0 notes</span>
+          <div class="sec-pick-wrap">
+            <button id="boardPickBtn" type="button" class="sec-pick" aria-haspopup="menu" aria-expanded="false" title="Switch board"><span id="boardPickDot" class="sec-bdot"></span><span id="curBoardName" class="sec-bname"></span><svg class="sec-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+            <div id="boardPickMenu" class="sec-menu hidden" role="menu" aria-label="Boards"></div>
+          </div>
+          <span id="noteCountBadge" class="sec-count text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 whitespace-nowrap">0 notes</span>
         </div>
-        <p class="hidden 2xl:block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Free X/Y positioning • Stackable • 20-char glance snippets • Folder uploads</p>
       </div>
     </div>
 
-    <!-- Tools: own scrollable row on phones, inline on larger screens -->
-    <div id="toolbarRow" class="order-3 sm:order-2 w-full sm:w-auto sm:min-w-0 sm:ml-auto flex flex-nowrap items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
+    <!-- Section tabs: Notes is the page; the others open as pop-ups -->
+    <nav id="secTabs" class="sec-tabs" aria-label="Sections">
+      <button type="button" data-sec="notes" class="sec-tab">Notes</button>
+      <button type="button" data-sec="files" class="sec-tab" aria-expanded="false">Files<span class="sec-badge" data-sec-badge="files"></span></button>
+      <button type="button" data-sec="bookmarks" class="sec-tab" aria-expanded="false">Bookmarks<span class="sec-badge" data-sec-badge="bookmarks"></span></button>
+      <button type="button" data-sec="calendar" class="sec-tab" aria-expanded="false">Calendar<span class="sec-badge" data-sec-badge="calendar"></span></button>
+    </nav>
+
+    <!-- Notes toolbar: actions for notes only (hidden while another section fills the page) -->
+    <div id="toolbarRow" role="toolbar" aria-label="Notes tools" class="sec-notesbar flex flex-nowrap items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
+      <span class="sec-barlbl" aria-hidden="true">Notes</span>
 
 
       <button id="addNoteBtn" class="shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer">
@@ -73,15 +84,14 @@
         <button data-filter="info" class="filter-btn px-2 py-1 rounded-lg text-xs transition cursor-pointer" title="Only Info">🔵</button>
       </div>
 
-      <label class="shrink-0 relative flex items-center">
-        <svg class="absolute left-2.5 w-4 h-4 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
-        <input id="searchNotesInput" type="search" placeholder="Search notes" autocomplete="off" aria-label="Search notes" class="w-36 focus:w-52 transition-all pl-8 pr-2 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs sm:text-sm font-semibold placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-      </label>
-      <button id="bookmarksBtn" aria-pressed="false" class="bm-toggle shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition cursor-pointer" title="Bookmarks: saved links and folders">🔖<span class="hidden min-[1200px]:inline">Bookmarks</span></button>
     </div>
 
-    <!-- Theme + Menu (stay on the first row on phones) -->
-    <div class="order-2 sm:order-3 ml-auto sm:ml-0 shrink-0 flex items-center gap-1.5 sm:gap-2">
+    <!-- Search, sync, menu (stay on the first row on phones) -->
+    <div class="sec-right shrink-0 flex items-center gap-1.5 sm:gap-2">
+      <label class="sec-search shrink-0 relative flex items-center">
+        <svg class="absolute left-2.5 w-4 h-4 text-slate-400 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"/></svg>
+        <input id="searchNotesInput" type="search" placeholder="Search notes, files, bookmarks" autocomplete="off" aria-label="Search notes, files and bookmarks" class="w-52 focus:w-72 transition-all pl-8 pr-2 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs sm:text-sm font-semibold placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+      </label>
       <button id="syncStatusBtn" class="relative p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer" title="Sync is off">
         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" /></svg>
         <span id="syncDot" class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-slate-900 bg-slate-300 dark:bg-slate-600"></span>
@@ -97,7 +107,7 @@
             <button id="mSearchBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">🔍 Search notes &amp; bookmarks</button>
             <button id="mEditBoardBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">✎ Edit board</button>
             <button id="mAddColumnBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">▥ Add a column</button>
-            <button id="mBookmarksBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">🔖 Bookmarks</button>
+            <button id="mBookmarksBtn" hidden class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">🔖 Bookmarks</button>
             <div class="flex items-center gap-1 px-3 py-2" aria-label="Show only">
               <button data-filter="all" class="filter-btn flex-1 py-1.5 rounded-lg text-xs font-bold cursor-pointer">All</button><button data-filter="urgent" class="filter-btn flex-1 py-1.5 rounded-lg cursor-pointer">🔴</button><button data-filter="soon" class="filter-btn flex-1 py-1.5 rounded-lg cursor-pointer">🟡</button><button data-filter="normal" class="filter-btn flex-1 py-1.5 rounded-lg cursor-pointer">🟢</button><button data-filter="info" class="filter-btn flex-1 py-1.5 rounded-lg cursor-pointer">🔵</button>
             </div>
@@ -209,14 +219,18 @@
   </div>
 
   <!-- ==================== BOOKMARKS PANEL ==================== -->
-  <aside id="bmPanel" class="bm-panel hidden" aria-label="Bookmarks">
+  <aside id="bmPanel" class="bm-panel sec-panel hidden" aria-label="Bookmarks">
     <div class="bm-rz" id="bmResize" role="separator" tabindex="0" aria-label="Drag to resize the bookmarks panel"></div><span class="bm-sizetag" id="bmSizeTag"></span>
     <div class="bm-head">
       <div class="bm-row">
         <button class="bm-grip" id="bmGrip" title="Drag to move the panel to the other side" aria-label="Move panel">⠿</button>
         <h2>Bookmarks</h2><span class="bm-countpill" id="bmCount">0</span>
-        <button class="bm-add" id="bmAddLink" title="Add a link by pasting its address">＋ Link</button>
+        <button class="sec-ibtn" type="button" data-sec-expand="bookmarks" title="Expand to full page" aria-label="Expand to full page"></button>
         <button class="bm-x" id="bmClose" aria-label="Close bookmarks">✕</button>
+      </div>
+      <div class="sec-tools" role="toolbar" aria-label="Bookmarks tools">
+        <button class="sec-primary sec-c-bm" id="bmAddLink" type="button" title="Save a link by pasting its address">＋ Save bookmark</button>
+        <button class="sec-btn" id="bmNewFolderTool" type="button">＋ Folder</button>
       </div>
       <div class="bm-search">
         <input id="bmSearch" type="search" placeholder="🔍 Notes &amp; bookmarks" autocomplete="off" aria-label="Search notes and bookmarks" />
@@ -230,7 +244,55 @@
     <div class="bm-folders" id="bmFolders"></div>
     <div class="bm-body" id="bmBody"></div>
   </aside>
+
+  <!-- ==================== CALENDAR (every note that has a date) ==================== -->
+  <section id="calPanel" class="sec-panel hidden" aria-label="Calendar">
+    <div class="sec-head">
+      <div class="sec-title"><h2>Calendar</h2><p>Every note that has a date</p></div>
+      <button class="sec-ibtn" type="button" data-sec-expand="calendar" title="Expand to full page" aria-label="Expand to full page"></button>
+      <button class="sec-ibtn sec-x" type="button" data-sec-close aria-label="Close calendar">✕</button>
+    </div>
+    <div class="sec-tools" role="toolbar" aria-label="Calendar tools">
+      <button class="sec-primary sec-c-cal" id="calNewBtn" type="button">＋ Dated note</button>
+      <button class="sec-nav" id="calPrev" type="button" aria-label="Previous week">‹</button>
+      <span class="sec-range" id="calRange" aria-live="polite"></span>
+      <button class="sec-nav" id="calNext" type="button" aria-label="Next week">›</button>
+      <button class="sec-today" id="calToday" type="button">Today</button>
+      <div class="sec-seg" role="group" aria-label="Which boards"><button type="button" data-cal-scope="board">This board</button><button type="button" data-cal-scope="all">All boards</button></div>
+    </div>
+    <div class="sec-body" id="calBody"></div>
+    <div class="sec-foot">Drag a note onto a day to give it that date. Tick it when it’s done.</div>
+  </section>
+
+  <!-- ==================== FILES (every file on every note) ==================== -->
+  <section id="filesPanel" class="sec-panel hidden" aria-label="Files">
+    <div class="sec-head">
+      <div class="sec-title"><h2>Files</h2><p>Every file on your notes</p></div>
+      <button class="sec-ibtn" type="button" data-sec-expand="files" title="Expand to full page" aria-label="Expand to full page"></button>
+      <button class="sec-ibtn sec-x" type="button" data-sec-close aria-label="Close files">✕</button>
+    </div>
+    <div class="sec-tools" role="toolbar" aria-label="Files tools">
+      <button class="sec-primary sec-c-files" id="filesUploadBtn" type="button">⤒ Upload file</button>
+      <input type="file" id="filesUploadInput" multiple class="hidden" aria-hidden="true" tabindex="-1" />
+      <label class="sec-find"><input id="filesSearch" type="search" placeholder="Search files" autocomplete="off" aria-label="Search files" /></label>
+      <div class="sec-chips" role="group" aria-label="File type">
+        <button type="button" data-files-kind="all">All</button><button type="button" data-files-kind="photo">Photos</button><button type="button" data-files-kind="pdf">PDFs</button><button type="button" data-files-kind="doc">Documents</button><button type="button" data-files-kind="other">Other</button>
+      </div>
+      <div class="sec-seg" role="group" aria-label="Which boards"><button type="button" data-files-scope="board">This board</button><button type="button" data-files-scope="all">All boards</button></div>
+      <select id="filesSort" class="sec-select" aria-label="Sort files"><option value="new">Newest</option><option value="old">Oldest</option><option value="name">Name</option><option value="size">Largest</option></select>
+      <div class="sec-seg" role="group" aria-label="View"><button type="button" data-files-view="grid">Grid</button><button type="button" data-files-view="list">List</button></div>
+    </div>
+    <div class="sec-body" id="filesBody"></div>
+  </section>
   </div>
+
+  <!-- ==================== SECTION TABS (phones) ==================== -->
+  <nav id="secTabBar" class="sec-tabbar" aria-label="Sections">
+    <button type="button" data-sec="notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v11l-5 5H4zM15 20v-5h5"/></svg><span>Notes</span></button>
+    <button type="button" data-sec="files" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6v18h12V7zM14 3v4h4"/></svg><span>Files</span><b class="sec-badge" data-sec-badge="files"></b></button>
+    <button type="button" data-sec="bookmarks" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span>Bookmarks</span><b class="sec-badge" data-sec-badge="bookmarks"></b></button>
+    <button type="button" data-sec="calendar" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v16H3zM3 10h18M8 3v4M16 3v4"/></svg><span>Calendar</span><b class="sec-badge" data-sec-badge="calendar"></b></button>
+  </nav>
   <div class="bm-dockzone bm-dl" id="bmDockL">⇤ Dock on left</div><div class="bm-dockzone bm-dr" id="bmDockR">Dock on right ⇥</div>
 
   <!-- ==================== ZOOM CONTROLS ==================== -->

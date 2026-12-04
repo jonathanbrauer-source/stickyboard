@@ -9,7 +9,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.7.0';
+  const APP_VERSION = '2.8.0';
   const LEGACY_STORAGE_KEY = 'stickyboard_studio_v1';
   const IS_EXTENSION = location.protocol === 'chrome-extension:';
   const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -556,6 +556,7 @@
     saveState();
     Sync.requestSync();
     History.record();
+    scheduleSections();
   }
   /** Record when each part of a note was edited, so devices can merge edits field by field. */
   function touch(note, ...fields) {
@@ -1424,6 +1425,7 @@
         const wasOver = overTrash;
         overTrash = trashHover(lastX, lastY);
         card.classList.toggle('over-trash', overTrash);
+        calHover(overTrash ? null : lastX, lastY); // over a day of the open calendar? that day lights up
         if (wasOver !== overTrash) schedulePaint();
         schedulePaint();
         if (!edgeRaf) edgeRaf = requestAnimationFrame(edgeScroll);
@@ -1441,8 +1443,15 @@
         els.trashCan.classList.remove('trash-armed');
         trashHover(null);
         dragPreview = null;
+        const calDay = calHover(null) || null;
         if (moved && commit && overTrash) {
           trashNote(note.id);
+          return;
+        }
+        if (moved && commit && calDay) {
+          // dropped on a calendar day: the note gets that date and stays where it was on the board
+          scheduleLinks();
+          dropOnCalendar(note, calDay);
           return;
         }
         if (moved && commit) {
@@ -2065,6 +2074,7 @@
     applyZoom();
     renderBoardSelector();
     updateTrashUI();
+    scheduleSections();
     if (resetScroll) els.scroller.scrollTo({ left: 0, top: 0 });
   }
 
@@ -2238,7 +2248,14 @@
         else if (!$('safetyModal').classList.contains('hidden')) $('safetyModal').classList.add('hidden');
         else if (!$('syncModal').classList.contains('hidden')) closeSyncModal();
         else if (activeModalNoteId) closeNoteModal();
-        else els.boardMenuDropdown.classList.add('hidden');
+        else if (!els.boardMenuDropdown.classList.contains('hidden')) els.boardMenuDropdown.classList.add('hidden');
+        else if (!$('boardPickMenu').classList.contains('hidden')) closeBoardPicker();
+        else if (currentSection() && !document.querySelector('[role="dialog"]:not(.hidden), .bm-menu') && !(e.target.matches && e.target.matches('input, textarea, select') && e.target.value)) {
+          const from = currentSection();
+          closeSection();
+          const tab = document.querySelector(`.sec-tabs [data-sec="${from}"]`);
+          if (tab && tab.offsetParent && document.activeElement && document.activeElement.closest && document.activeElement.closest('.sec-panel')) tab.focus();
+        }
       } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && activeModalNoteId) {
         closeNoteModal();
       }
@@ -2710,6 +2727,7 @@
       setTimeout(checkDueDates, 0);
       if (columnsChanged) renderColumns();
       renderNotes();
+      scheduleSections();
       refreshOpenModal();
       refreshTrashModal();
       setTimeout(collectGarbageFiles, 1500);
@@ -5099,21 +5117,18 @@
     const work = $('workArea');
     panel.classList.toggle('hidden', !bmUi.open);
     work.classList.toggle('bm-left', bmUi.dock === 'left');
-    $('bookmarksBtn').setAttribute('aria-pressed', String(!!bmUi.open));
     const maxW = Math.round(innerWidth * 0.7);
     panel.style.width = !bmMobile() && bmUi.width ? `${clamp(bmUi.width, 320, maxW)}px` : '';
     panel.style.height = bmMobile() && bmUi.height ? `${clamp(bmUi.height, 220, innerHeight - 160)}px` : '';
-    // keep the floating zoom controls and trash can clear of the panel
-    const w = bmUi.open && !bmMobile() ? panel.offsetWidth : 0;
-    $('zoomControls').style.right = bmUi.dock === 'right' && w ? `${w + 12}px` : '';
-    const leftW = (bmUi.dock === 'left' && w ? w : 0) + sidebarWidth();
-    els.trashCan.style.left = leftW ? `${leftW + 12}px` : '';
-    const h = bmUi.open && bmMobile() ? panel.offsetHeight : 0;
-    $('zoomControls').style.bottom = h ? `${h + 12}px` : '';
-    els.trashCan.style.bottom = h ? `${h + 12}px` : '';
+    // tabs, full-page state, and keeping the zoom buttons and trash can clear of the panel
+    if (typeof layoutSections === 'function' && $('calPanel')) layoutSections();
   }
   function toggleBookmarks(open = !bmUi.open) {
     bmUi.open = open;
+    if (open && secUi.open) {
+      secUi.open = null; // one pop-up at a time
+      saveSecUi();
+    }
     saveBmUi();
     applyBmLayout();
     if (open) renderBookmarks();
@@ -5121,7 +5136,6 @@
 
   function initBookmarks() {
     const panel = $('bmPanel');
-    $('bookmarksBtn').addEventListener('click', () => toggleBookmarks());
     $('bmClose').addEventListener('click', () => toggleBookmarks(false));
     $('bmAddLink').addEventListener('click', bmAddLink);
     document.querySelectorAll('[data-bm-view]').forEach((b) =>
@@ -5696,6 +5710,7 @@
   let nbmLibSig = '';
   let nbmLibNotes = new Set();
   function onBookmarkLibraryChange() {
+    scheduleSections();
     if (!bookmarks || !state) return;
     const sig = JSON.stringify([boardsIndex.activeId, bookmarks.marks.map((m) => [m.id, m.title, m.url, m.folder, m.note && m.note.boardId, m.note && m.note.noteId])]);
     if (sig === nbmLibSig) return;
@@ -5706,6 +5721,493 @@
     state.notes.forEach((n) => (n.bookmarks || []).length && now.add(n.id));
     if (!currentDrag) new Set([...nbmLibNotes, ...now]).forEach((id) => findNote(id) && refreshCard(id));
     nbmLibNotes = now;
+  }
+
+  // ==================== SECTIONS: tabs, pop-ups, Calendar, Files ====================
+  /*
+   * Notes is the page. Files, Bookmarks and Calendar are each a database of one kind of data (files on notes,
+   * saved links, notes with a date). They open as a pop-up over the notes, or expanded to fill the page.
+   * Device-only UI state lives in kv/section_ui.
+   */
+  const SEC_PANEL = { files: 'filesPanel', bookmarks: 'bmPanel', calendar: 'calPanel' };
+  let secUi = { open: null, full: { files: false, bookmarks: false, calendar: false }, calScope: 'all', filesScope: 'all', filesView: 'grid', filesSort: 'new', filesKind: 'all' };
+  let calWeekOffset = 0;
+  let filesQuery = '';
+  const ICON_EXPAND = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>';
+  const ICON_SHRINK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/></svg>';
+
+  const currentSection = () => (bmUi && bmUi.open ? 'bookmarks' : secUi.open);
+  const saveSecUi = () => DB.put('kv', 'section_ui', { ...secUi, open: secUi.open }).catch(() => {});
+  async function loadSecUi() {
+    const s = await DB.get('kv', 'section_ui').catch(() => null);
+    if (s && typeof s === 'object') secUi = { ...secUi, ...s, full: { ...secUi.full, ...(s.full || {}) } };
+    if (secUi.open && !['files', 'calendar'].includes(secUi.open)) secUi.open = null;
+  }
+
+  function openSection(name) {
+    if (name === 'notes') return closeSection();
+    if (currentSection() === name) return closeSection(); // tapping an open tab closes it
+    if (name === 'bookmarks') {
+      secUi.open = null;
+      saveSecUi();
+      toggleBookmarks(true); // lays everything out
+      return;
+    }
+    if (bmUi.open) {
+      bmUi.open = false;
+      saveBmUi();
+      applyBmLayout();
+    }
+    secUi.open = name;
+    saveSecUi();
+    layoutSections();
+    renderSection(name);
+  }
+  function closeSection() {
+    if (bmUi.open) {
+      bmUi.open = false;
+      saveBmUi();
+      applyBmLayout();
+    }
+    secUi.open = null;
+    saveSecUi();
+    layoutSections();
+  }
+  function toggleSectionFull(name) {
+    secUi.full[name] = !secUi.full[name];
+    saveSecUi();
+    if (name === 'bookmarks') applyBmLayout();
+    layoutSections();
+    renderSection(name);
+  }
+
+  function layoutSections() {
+    const cur = currentSection();
+    $('calPanel').classList.toggle('hidden', cur !== 'calendar');
+    $('filesPanel').classList.toggle('hidden', cur !== 'files');
+    Object.entries(SEC_PANEL).forEach(([s, id]) => $(id).classList.toggle('sec-full', cur === s && !!secUi.full[s]));
+    const full = !!(cur && secUi.full[cur]);
+    const phone = bmMobile();
+    document.body.classList.toggle('sec-page', full);
+    document.querySelectorAll('[data-sec]').forEach((b) => {
+      const s = b.dataset.sec;
+      // desktop: Notes stays lit under an open pop-up; phone: only the open sheet's tab is lit
+      const page = full ? s === cur : s === 'notes' && !(phone && cur);
+      b.classList.toggle('sec-on', page);
+      b.classList.toggle('sec-open', !full && s === cur);
+      if (page) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+      if (s !== 'notes') b.setAttribute('aria-expanded', String(s === cur));
+    });
+    document.querySelectorAll('[data-sec-expand]').forEach((b) => {
+      const f = !!secUi.full[b.dataset.secExpand];
+      b.innerHTML = f ? ICON_SHRINK : ICON_EXPAND;
+      b.title = f ? 'Back to pop-up' : 'Expand to full page';
+      b.setAttribute('aria-label', b.title);
+    });
+    positionFloaters();
+  }
+
+  /** Keep the zoom buttons and the trash can clear of an open pop-up (and of the phone tab bar). */
+  function positionFloaters() {
+    const cur = currentSection();
+    const panel = cur && $(SEC_PANEL[cur]);
+    const mobile = bmMobile();
+    const tabH = mobile ? $('secTabBar').offsetHeight || 0 : 0;
+    let right = '';
+    let bottom = '';
+    let trashLeft = sidebarWidth() ? `${sidebarWidth() + 12}px` : '';
+    if (panel && !secUi.full[cur] && !panel.classList.contains('hidden')) {
+      if (mobile) bottom = `${panel.offsetHeight + 12 + tabH}px`;
+      else if (cur === 'bookmarks' && bmUi.dock === 'left') trashLeft = `${panel.offsetWidth + sidebarWidth() + 24}px`;
+      else right = `${panel.offsetWidth + 24}px`;
+    }
+    $('bmPanel').style.left = cur === 'bookmarks' && bmUi.dock === 'left' && !mobile ? `${sidebarWidth() + 12}px` : '';
+    $('zoomControls').style.right = right;
+    $('zoomControls').style.bottom = bottom;
+    els.trashCan.style.bottom = bottom;
+    els.trashCan.style.left = trashLeft;
+  }
+
+  function renderSection(name = currentSection()) {
+    if (name === 'calendar') renderCalendar();
+    else if (name === 'files') renderFiles();
+    else if (name === 'bookmarks') renderBookmarks();
+  }
+  let secTimer = 0;
+  /** Something changed: refresh the open pop-up and the tab badges (debounced). */
+  function scheduleSections() {
+    clearTimeout(secTimer);
+    secTimer = setTimeout(() => {
+      updateSectionBadges();
+      const cur = currentSection();
+      if (cur === 'calendar' || cur === 'files') renderSection(cur);
+    }, 220);
+  }
+  function updateSectionBadges() {
+    if (!state) return;
+    const set = (s, v, hot = false) =>
+      document.querySelectorAll(`[data-sec-badge="${s}"]`).forEach((b) => {
+        b.textContent = v ? String(v) : '';
+        b.classList.toggle('sec-hot', hot && !!v);
+      });
+    set('files', state.notes.reduce((n, x) => n + x.attachments.length, 0));
+    set('bookmarks', bookmarks ? bookmarks.marks.length : 0);
+    const end = addDays(startOfDay(Date.now()), 1);
+    const due = state.notes.filter((n) => n.due && n.due.at < end && !isDone(n)).length;
+    set('calendar', due, true);
+    $('boardPickDot').style.background = boardColor(boardsIndex.activeId);
+  }
+
+  // ---------- board picker (top bar) ----------
+  function openBoardPicker() {
+    const m = $('boardPickMenu');
+    const counts = (id) => (id === boardsIndex.activeId ? state.notes.length : noteCounts.get(id));
+    m.innerHTML =
+      boardsIndex.boards
+        .map((b) => {
+          const on = b.id === boardsIndex.activeId;
+          const c = counts(b.id);
+          return `<button type="button" role="menuitemradio" aria-checked="${on}" data-pick-board="${bmEsc(b.id)}"><span class="sec-bdot" style="background:${boardColor(b.id)}"></span><span class="sec-mn">${bmEsc(b.name)}</span>${c != null ? `<span class="sec-mc">${c}</span>` : ''}${on ? '<span aria-hidden="true">✓</span>' : ''}</button>`;
+        })
+        .join('') + '<hr><button type="button" role="menuitem" data-pick-new>＋ New board</button><button type="button" role="menuitem" data-pick-manage>Manage boards…</button>';
+    m.classList.remove('hidden');
+    $('boardPickBtn').setAttribute('aria-expanded', 'true');
+    const first = m.querySelector('[aria-checked="true"]') || m.querySelector('button');
+    if (first) first.focus({ preventScroll: true });
+  }
+  function closeBoardPicker() {
+    $('boardPickMenu').classList.add('hidden');
+    $('boardPickBtn').setAttribute('aria-expanded', 'false');
+  }
+
+  // ---------- dates (startOfDay and fmtTime come from the due-dates code below) ----------
+  const addDays = (t, n) => {
+    const d = new Date(t);
+    d.setDate(d.getDate() + n);
+    return d.getTime();
+  };
+  const mondayOf = (t) => addDays(startOfDay(t), -((new Date(t).getDay() + 6) % 7));
+  const isDone = (n) => (n.stickers || []).includes('✅');
+  const DOW = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+  const fmtMD = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const NOTE_BG = { amber: '#fef3c7', rose: '#ffe4e6', sky: '#e0f2fe', emerald: '#d1fae5', violet: '#ede9fe', slate: '#e2e8f0' };
+
+  /** Notes on the open board, or on every board, read from memory and storage. */
+  async function notesEverywhere(scope) {
+    const out = state.notes.map((note) => ({ note, boardId: boardsIndex.activeId, active: true }));
+    if (scope !== 'all') return out;
+    for (const b of boardsIndex.boards) {
+      if (b.id === boardsIndex.activeId) continue;
+      const s = await loadBoardState(b.id);
+      s.notes.forEach((note) => out.push({ note, boardId: b.id, active: false }));
+    }
+    return out;
+  }
+
+  // ---------- Calendar ----------
+  let calToken = 0;
+  async function renderCalendar() {
+    const body = $('calBody');
+    if (!body || !state) return;
+    const token = ++calToken;
+    const scope = secUi.calScope === 'board' ? 'board' : 'all';
+    document.querySelectorAll('[data-cal-scope]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.calScope === scope)));
+    const week0 = addDays(mondayOf(Date.now()), calWeekOffset * 7);
+    const week1 = addDays(week0, 7);
+    const today = startOfDay(Date.now());
+    const yearOf = (t) => new Date(t).getFullYear();
+    $('calRange').textContent = `${fmtMD(week0)} – ${fmtMD(addDays(week0, 6))}${yearOf(week0) !== yearOf(Date.now()) ? `, ${yearOf(addDays(week0, 6))}` : ''}`;
+    const all = (await notesEverywhere(scope)).filter((x) => x.note.due && x.note.due.at);
+    if (token !== calToken) return;
+    const sortKey = (x) => (x.note.due.allDay ? startOfDay(x.note.due.at) : x.note.due.at);
+    all.sort((a, b) => sortKey(a) - sortKey(b));
+    const overdue = all.filter((x) => x.note.due.at < today && !isDone(x.note));
+    const item = (x, { late = false } = {}) => {
+      const n = x.note;
+      const title = n.title || deriveTitle(n.body) || 'Untitled note';
+      const done = isDone(n);
+      const when = late ? `was due ${fmtMD(n.due.at)}` : n.due.allDay ? 'All day' : fmtTime(n.due.at);
+      const where = scope === 'all' && boardsIndex.boards.length > 1 ? ` · ${boardName(x.boardId)}` : '';
+      const lead = x.active
+        ? `<button type="button" class="cal-tick" data-cal-tick="${bmEsc(n.id)}" aria-pressed="${done}" aria-label="${done ? 'Mark not done' : 'Mark done'}: ${bmEsc(title)}"><span>${done ? '✓' : ''}</span></button>`
+        : `<span class="cal-bdot" style="background:${boardColor(x.boardId)}" title="${bmEsc(boardName(x.boardId))}"></span>`;
+      return `<div class="cal-item${done ? ' cal-done' : ''}" style="--c:${NOTE_BG[n.color] || NOTE_BG.amber}">${lead}<button type="button" class="cal-open" data-cal-open="${bmEsc(x.boardId)}|${bmEsc(n.id)}"><span class="cal-t">${bmEsc(title)}</span><span class="cal-m">${bmEsc(when + where)}</span></button></div>`;
+    };
+    const days = [...Array(7)].map((_, i) => {
+      const t0 = addDays(week0, i);
+      const t1 = addDays(week0, i + 1);
+      return { t0, ymd: toDateInput(t0), dow: DOW[i], num: new Date(t0).getDate(), today: t0 === today, items: all.filter((x) => x.note.due.at >= t0 && x.note.due.at < t1) };
+    });
+    const longDay = (t) => new Date(t).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+    const shortDay = (t) => new Date(t).toLocaleDateString(undefined, { weekday: 'short' });
+    let html = '';
+    if (overdue.length) html += `<div class="cal-over"><span class="cal-over-h">OVERDUE · ${overdue.length}</span>${overdue.map((x) => item(x, { late: true })).join('')}</div>`;
+    const wide = secUi.full.calendar && !bmMobile() && $('calPanel').offsetWidth >= 900;
+    if (wide) {
+      html += `<div class="cal-grid">${days
+        .map(
+          (d) =>
+            `<div class="cal-col${d.today ? ' cal-today' : ''}" data-cal-drop="${d.ymd}"><div class="cal-col-h"><span class="cal-dow">${d.dow}</span><b>${d.num}</b></div>${d.items.map((x) => item(x)).join('')}<button type="button" class="cal-add" data-cal-add="${d.ymd}" aria-label="New note due ${bmEsc(longDay(d.t0))}">＋ Note</button></div>`
+        )
+        .join('')}</div>`;
+    } else {
+      html += days
+        .map(
+          (d) =>
+            `<div class="cal-day${d.today ? ' cal-today' : ''}" data-cal-drop="${d.ymd}"><div class="cal-date"><span class="cal-dow">${d.dow}</span><span class="cal-num">${d.num}</span></div><div class="cal-items">${d.items.map((x) => item(x)).join('')}${
+              d.items.length
+                ? `<button type="button" class="cal-add cal-add-sm" data-cal-add="${d.ymd}" aria-label="New note due ${bmEsc(longDay(d.t0))}">＋</button>`
+                : `<div class="cal-empty"><span>Nothing due</span><button type="button" class="cal-add" data-cal-add="${d.ymd}" aria-label="New note due ${bmEsc(longDay(d.t0))}">＋ Note due ${bmEsc(shortDay(d.t0))}</button></div>`
+            }</div></div>`
+        )
+        .join('');
+    }
+    body.innerHTML = html;
+    if (!all.length && !body.querySelector('.cal-over'))
+      body.insertAdjacentHTML('afterbegin', `<div class="sec-empty">No notes have a date yet. Give one a due date in its editor, drag a note onto a day, or tap ＋ on a day.</div>`);
+  }
+  function createDatedNote(ymd) {
+    const note = createNewNote(null, null, { openEditor: false });
+    setNoteDue(note, ymd, '');
+    openNoteModal(note.id, { isNew: true });
+  }
+  async function openCalendarNote(boardId, noteId) {
+    if (boardId !== boardsIndex.activeId) {
+      await gotoNote(boardId, noteId);
+      if (boardsIndex.activeId !== boardId) return;
+    }
+    if (findNote(noteId)) openNoteModal(noteId);
+  }
+  /** While a note is dragged: is it over a day of the open calendar? */
+  let calDropEl = null;
+  /** Pass a point to light up the day under it; pass null when the drag ends. Returns the day that was lit (yyyy-mm-dd). */
+  function calHover(x, y) {
+    const was = calDropEl ? calDropEl.dataset.calDrop : null;
+    let day = null;
+    if (x != null && currentSection() === 'calendar' && !secUi.full.calendar) {
+      // the dragged card can sit above the pop-up, so look through everything under the pointer
+      for (const at of document.elementsFromPoint(x, y)) {
+        const d = at.closest && at.closest('#calPanel [data-cal-drop]');
+        if (d) {
+          day = d;
+          break;
+        }
+        if (at.id === 'calPanel') break;
+      }
+    }
+    if (calDropEl && calDropEl !== day) calDropEl.classList.remove('cal-drop-hot');
+    calDropEl = day;
+    if (day) day.classList.add('cal-drop-hot');
+    return x == null ? was : day ? day.dataset.calDrop : null;
+  }
+  function dropOnCalendar(note, ymd) {
+    const time = note.due && !note.due.allDay ? `${pad2(new Date(note.due.at).getHours())}:${pad2(new Date(note.due.at).getMinutes())}` : '';
+    setNoteDue(note, ymd, time);
+    const [y, m, d] = ymd.split('-').map(Number);
+    showToast(`📅 “${toTwentyCharSnippet(note.title || deriveTitle(note.body) || 'Note')}” is due ${new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`);
+    renderCalendar();
+  }
+
+  // ---------- Files ----------
+  let filesToken = 0;
+  let filesUrls = [];
+  const fileKindOf = (a) => {
+    const t = a.type || '';
+    const n = a.name || '';
+    if (/^image\//.test(t) || /\.(jpe?g|png|gif|webp|heic|svg)$/i.test(n)) return 'photo';
+    if (t === 'application/pdf' || /\.pdf$/i.test(n)) return 'pdf';
+    if (/word|sheet|excel|presentation|powerpoint|csv|rtf|opendocument|^text\//.test(t) || /\.(docx?|xlsx?|pptx?|csv|txt|md|rtf|odt|ods|pages|numbers|key)$/i.test(n)) return 'doc';
+    return 'other';
+  };
+  async function renderFiles() {
+    const body = $('filesBody');
+    if (!body || !state) return;
+    const token = ++filesToken;
+    const scope = secUi.filesScope === 'board' ? 'board' : 'all';
+    const kind = secUi.filesKind || 'all';
+    const view = secUi.filesView === 'list' ? 'list' : 'grid';
+    document.querySelectorAll('[data-files-scope]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.filesScope === scope)));
+    document.querySelectorAll('[data-files-kind]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.filesKind === kind)));
+    document.querySelectorAll('[data-files-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.filesView === view)));
+    $('filesSort').value = secUi.filesSort || 'new';
+    const rows = [];
+    (await notesEverywhere(scope)).forEach(({ note, boardId, active }) => note.attachments.forEach((att) => rows.push({ att, note, boardId, active })));
+    if (token !== filesToken) return;
+    const q = filesQuery.toLowerCase();
+    let list = rows.filter((r) => (kind === 'all' || fileKindOf(r.att) === kind) && (!q || `${r.att.name} ${r.note.title} ${deriveTitle(r.note.body)}`.toLowerCase().includes(q)));
+    const by = secUi.filesSort || 'new';
+    list.sort((a, b) =>
+      by === 'old' ? (a.att.addedAt || 0) - (b.att.addedAt || 0) : by === 'name' ? a.att.name.localeCompare(b.att.name) : by === 'size' ? (b.att.size || 0) - (a.att.size || 0) : (b.att.addedAt || 0) - (a.att.addedAt || 0)
+    );
+    // the files themselves live in this device's storage (any board); load what's here
+    const shown = list.slice(0, 240);
+    const blobs = await Promise.all(shown.map((r) => (r.att.hasData ? DB.get('files', r.att.id).catch(() => null) : Promise.resolve(null))));
+    if (token !== filesToken) return;
+    filesUrls.forEach((u) => URL.revokeObjectURL(u));
+    filesUrls = [];
+    const tile = (r, i) => {
+      const blob = blobs[i];
+      const url = blob ? URL.createObjectURL(blob) : '';
+      if (url) filesUrls.push(url);
+      const a = r.att;
+      const noteTitle = r.note.title || deriveTitle(r.note.body) || 'Untitled note';
+      const where = `${formatSize(a.size)} · ${noteTitle}${scope === 'all' && !r.active ? ` · ${boardName(r.boardId)}` : ''}`;
+      const pic = url && fileKindOf(a) === 'photo' ? `<img src="${url}" alt="" loading="lazy">` : `<span aria-hidden="true">${fileIcon(a.type, a.name)}</span>`;
+      const thumb = url
+        ? `<a class="fl-thumb" href="${url}" target="_blank" rel="noopener" aria-label="Open ${bmEsc(a.name)}">${pic}</a>`
+        : `<button type="button" class="fl-thumb" data-fl-get="${bmEsc(r.boardId)}|${bmEsc(r.note.id)}|${bmEsc(a.id)}" aria-label="Get ${bmEsc(a.name)}">${pic}</button>`;
+      return `<div class="${view === 'grid' ? 'fl-tile' : 'fl-row'}">${thumb}<div class="fl-meta"><span class="fl-name" title="${bmEsc(a.name)}">${bmEsc(a.name)}</span><span class="fl-sub">${bmEsc(where)}</span></div><div class="fl-acts">${
+        url ? `<a href="${url}" download="${bmEsc(a.name)}">Save</a>` : ''
+      }<button type="button" data-fl-note="${bmEsc(r.boardId)}|${bmEsc(r.note.id)}">Go to note</button></div></div>`;
+    };
+    if (!rows.length) body.innerHTML = '<div class="sec-empty">No files yet. Tap <b>Upload file</b> to start a note with them, or drop files onto any note.</div>';
+    else if (!list.length) body.innerHTML = '<div class="sec-empty">No files match.</div>';
+    else body.innerHTML = `<div class="${view === 'grid' ? 'fl-grid' : 'fl-list'}">${shown.map(tile).join('')}</div>${list.length > shown.length ? `<div class="sec-empty">Showing the first ${shown.length} of ${list.length}. Search or filter to find the rest.</div>` : ''}`;
+  }
+  async function uploadToNewNote(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const title = files.length === 1 ? files[0].name.replace(/\.[^.]+$/, '') : `${files.length} files`;
+    const note = createNewNote(null, null, { openEditor: false, title });
+    await attachFilesToNote(note.id, files);
+    showToast(`📁 Uploaded to a new note “${toTwentyCharSnippet(title)}” on ${activeBoard().name}`);
+    renderFiles();
+  }
+  async function getMissingFile(boardId, noteId, attId) {
+    if (boardId !== boardsIndex.activeId) return showToast('That file is on another board. Tap Go to note, then open it there.');
+    const note = findNote(noteId);
+    const att = note && note.attachments.find((a) => a.id === attId);
+    if (!att) return;
+    if (att.remote && Sync.isOn()) {
+      showToast(`Downloading ${toTwentyCharSnippet(att.name)}…`);
+      try {
+        await Sync.fetchFile(att);
+        renderFiles();
+      } catch (err) {
+        showToast(`⚠️ ${err.message}`);
+      }
+    } else showToast(att.sample ? 'That is a sample file with nothing in it' : 'That file is still on the device that added it');
+  }
+
+  function initSections() {
+    document.querySelectorAll('[data-sec]').forEach((b) => b.addEventListener('click', () => openSection(b.dataset.sec)));
+    document.querySelectorAll('[data-sec-close]').forEach((b) => b.addEventListener('click', closeSection));
+    document.querySelectorAll('[data-sec-expand]').forEach((b) => b.addEventListener('click', () => toggleSectionFull(b.dataset.secExpand)));
+    // board picker
+    $('boardPickBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if ($('boardPickMenu').classList.contains('hidden')) openBoardPicker();
+      else closeBoardPicker();
+    });
+    $('boardPickMenu').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      closeBoardPicker();
+      if (b.dataset.pickBoard) {
+        if (b.dataset.pickBoard !== boardsIndex.activeId) switchBoard(b.dataset.pickBoard);
+      } else if ('pickNew' in b.dataset) openNewBoard($('boardPickBtn'));
+      else if ('pickManage' in b.dataset) {
+        if (bmMobile()) toggleSidebar();
+        else if (uiPrefs.sidebarMini) toggleSidebar();
+        else showToast('Your boards are listed on the left');
+      }
+    });
+    $('boardPickMenu').addEventListener('keydown', (e) => {
+      const items = [...$('boardPickMenu').querySelectorAll('button')];
+      const i = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+      } else if (e.key === 'Escape') {
+        e.stopPropagation();
+        closeBoardPicker();
+        $('boardPickBtn').focus();
+      }
+    });
+    document.addEventListener('pointerdown', (e) => !e.target.closest('.sec-pick-wrap') && closeBoardPicker());
+    // Calendar
+    $('calPrev').addEventListener('click', () => ((calWeekOffset -= 1), renderCalendar()));
+    $('calNext').addEventListener('click', () => ((calWeekOffset += 1), renderCalendar()));
+    $('calToday').addEventListener('click', () => ((calWeekOffset = 0), renderCalendar()));
+    $('calNewBtn').addEventListener('click', () => {
+      const w0 = addDays(mondayOf(Date.now()), calWeekOffset * 7);
+      const t = calWeekOffset === 0 ? Date.now() : w0;
+      createDatedNote(toDateInput(t));
+    });
+    document.querySelectorAll('[data-cal-scope]').forEach((b) =>
+      b.addEventListener('click', () => {
+        secUi.calScope = b.dataset.calScope;
+        saveSecUi();
+        renderCalendar();
+      })
+    );
+    $('calBody').addEventListener('click', (e) => {
+      const tick = e.target.closest('[data-cal-tick]');
+      if (tick) {
+        toggleSticker(tick.dataset.calTick, '✅');
+        return renderCalendar();
+      }
+      const op = e.target.closest('[data-cal-open]');
+      if (op) {
+        const [bid, nid] = op.dataset.calOpen.split('|');
+        return openCalendarNote(bid, nid);
+      }
+      const add = e.target.closest('[data-cal-add]');
+      if (add) createDatedNote(add.dataset.calAdd);
+    });
+    // Files
+    $('filesUploadBtn').addEventListener('click', () => $('filesUploadInput').click());
+    $('filesUploadInput').addEventListener('change', (e) => {
+      uploadToNewNote(e.target.files);
+      e.target.value = '';
+    });
+    let ft = 0;
+    $('filesSearch').addEventListener('input', (e) => {
+      clearTimeout(ft);
+      ft = setTimeout(() => ((filesQuery = e.target.value.trim()), renderFiles()), 140);
+    });
+    $('filesSearch').addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && e.target.value) {
+        e.stopPropagation();
+        e.target.value = '';
+        filesQuery = '';
+        renderFiles();
+      }
+    });
+    $('filesSort').addEventListener('change', (e) => ((secUi.filesSort = e.target.value), saveSecUi(), renderFiles()));
+    const pick = (attr, key) =>
+      document.querySelectorAll(`[${attr}]`).forEach((b) =>
+        b.addEventListener('click', () => {
+          secUi[key] = b.getAttribute(attr);
+          saveSecUi();
+          renderFiles();
+        })
+      );
+    pick('data-files-scope', 'filesScope');
+    pick('data-files-kind', 'filesKind');
+    pick('data-files-view', 'filesView');
+    $('filesBody').addEventListener('click', (e) => {
+      const go = e.target.closest('[data-fl-note]');
+      if (go) {
+        const [bid, nid] = go.dataset.flNote.split('|');
+        if (secUi.full.files) toggleSectionFull('files');
+        return gotoNote(bid, nid);
+      }
+      const get = e.target.closest('[data-fl-get]');
+      if (get) getMissingFile(...get.dataset.flGet.split('|'));
+    });
+    // Bookmarks' own toolbar
+    $('bmNewFolderTool').addEventListener('click', () => {
+      bmFolder = null;
+      renderBookmarks();
+      const add = $('bmAddFolder');
+      if (add) add.click();
+    });
+    addEventListener('resize', positionFloaters);
+    layoutSections();
+    updateSectionBadges();
+    if (currentSection()) renderSection();
   }
 
   // ==================== DUE DATES (turn Urgent within 3 days · phone reminders) ====================
@@ -6840,6 +7342,8 @@
       .join('');
     $('boardCount').textContent = boardsIndex.boards.length;
     $('curBoardName').textContent = activeBoard().name;
+    $('boardPickDot').style.background = boardColor(boardsIndex.activeId);
+    $('boardPickBtn').title = `Board: ${activeBoard().name} — tap to switch`;
     // fill in note counts for the other boards
     boardsIndex.boards.forEach(async (b) => {
       if (b.id === boardsIndex.activeId) return;
@@ -7008,8 +7512,10 @@
     initAppShell();
     initSyncUI();
     initV22UI();
+    await loadSecUi();
     initBookmarks();
     initNoteBookmarks();
+    initSections();
     initBoardLayer();
     initShortcuts();
     initSettings();
