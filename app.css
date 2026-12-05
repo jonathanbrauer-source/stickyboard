@@ -270,3 +270,151 @@ html.dark .fl-row{border-color:#1e293b}
 @media (max-width:760px){.bm-panel.sec-panel .bm-rz,.bm-work.bm-left .bm-panel.sec-panel .bm-rz{top:0;left:0;right:0}}
 html.dark .bm-panel.sec-panel{border-color:var(--bm-line)}
 .bm-head .sec-tools .sec-btn{height:34px}
+/* ===== v2.9: B · Soft is the base look. Every colour/shape is a variable (a "slot") a theme pack can replace. ===== */
+:root{--sb-canvas:#EEF1F7;--sb-surface:#FFFFFF;--sb-ink:#1E2235;--sb-muted:#6B7090;--sb-line:rgba(30,41,82,.08);--sb-accent:#5B5BD6;--sb-accent-ink:#FFFFFF;--sb-accent-soft:#ECECFD;--sb-accent-soft-ink:#4343B8;
+--sb-bar:rgba(238,241,247,.86);--sb-side:#F6F7FB;--sb-panel:#FFFFFF;--sb-chip:#FFFFFF;--sb-r-card:22px;--sb-r-ctl:999px;--sb-lift:0 1px 3px rgba(30,41,82,.08);
+--sb-card-shadow:0 2px 4px rgba(30,41,82,.04),0 18px 36px -18px rgba(30,41,82,.35);--sb-card-ink:#1E2235;--sb-card-body:#2E3348;
+--sb-string:#E11D48;--sb-string-alt:#2B4FB0;--sb-pin:#E11D48;--sb-string-w:2.5px;--sb-urgent:#F43F5E;--sb-soon:#F59E0B;--sb-normal:#10B981;--sb-info:#0EA5E9;--sb-pattern:rgba(30,41,82,.10);--sb-glass:.62}
+.note-card[data-urgency=urgent]{--u:var(--sb-urgent)}.note-card[data-urgency=soon]{--u:var(--sb-soon)}.note-card[data-urgency=normal]{--u:var(--sb-normal)}.note-card[data-urgency=info]{--u:var(--sb-info)}
+.note-card[data-color=amber]{--nc:#F59E0B;--nt:#FEF3C7;--nk:#92400E}.note-card[data-color=rose]{--nc:#F43F5E;--nt:#FFE4E6;--nk:#9F1239}.note-card[data-color=sky]{--nc:#0EA5E9;--nt:#E0F2FE;--nk:#075985}
+.note-card[data-color=emerald]{--nc:#10B981;--nt:#D1FAE5;--nk:#065F46}.note-card[data-color=violet]{--nc:#8B5CF6;--nt:#EDE9FE;--nk:#5B21B6}.note-card[data-color=slate]{--nc:#64748B;--nt:#E2E8F0;--nk:#334155}
+html:not(.dark) body{background:var(--sb-canvas)!important}
+html:not(.dark) #boardScroller{background:var(--sb-canvas);background-image:none}
+html:not(.dark) #topBar{background:var(--sb-bar);border-color:var(--sb-line);box-shadow:none}
+html:not(.dark) .sec-pick{border:0;border-radius:var(--sb-r-ctl);background:var(--sb-chip);color:var(--sb-ink);box-shadow:var(--sb-lift)}
+html:not(.dark) .sec-tabs{background:var(--sb-chip);border-radius:var(--sb-r-ctl);padding:4px;box-shadow:var(--sb-lift)}
+html:not(.dark) .sec-tab{border-radius:var(--sb-r-ctl);color:var(--sb-ink)}
+html:not(.dark) .sec-tab.sec-on{background:var(--sb-accent);color:var(--sb-accent-ink)}
+html:not(.dark) .sec-tab.sec-open{background:var(--sb-accent-soft);color:var(--sb-accent-soft-ink);box-shadow:none}
+html:not(.dark) #topBar label.sec-search{border-radius:var(--sb-r-ctl)!important;background:var(--sb-chip)!important;border:0!important;box-shadow:var(--sb-lift)}
+html:not(.dark) #toolbarRow button{border-radius:var(--sb-r-ctl)!important}
+html:not(.dark) #addNoteBtn{background:var(--sb-accent);color:var(--sb-accent-ink);box-shadow:0 6px 16px -6px color-mix(in srgb,var(--sb-accent) 60%,transparent)}
+html:not(.dark) .sb-side{background:var(--sb-side);border-color:var(--sb-line)}
+html:not(.dark) .sb-board.sb-cur{background:var(--sb-surface);box-shadow:0 2px 8px -2px rgba(30,41,82,.12)}
+html:not(.dark) .sb-board.sb-cur .sb-bn{color:var(--sb-accent)}
+.bg-col-head{border-radius:var(--sb-r-ctl)!important}
+html:not(.dark) .bg-col-head{background:var(--sb-surface)!important;border:0!important;box-shadow:0 2px 10px -4px rgba(30,41,82,.15)!important}
+html:not(.dark) .bg-col-head>span:first-child{border-radius:999px;background:var(--sb-accent-soft)}
+html:not(.dark) .bg-col-title{text-transform:none!important;letter-spacing:0!important;font-weight:700!important;font-size:14px!important;color:var(--sb-ink)!important}
+/* note cards: pastel, round, no lines */
+.note-inner{border-radius:var(--sb-r-card)!important}
+html:not(.dark) .note-inner{background:var(--nt,#FEF3C7)!important;border:0!important;box-shadow:var(--sb-card-shadow)!important;color:var(--sb-card-ink)!important}
+html:not(.dark) .note-inner>.u-strip{display:none}
+html:not(.dark) .note-inner .drag-handle{background:transparent!important;padding:12px 14px 4px}
+html:not(.dark) .note-inner .u-pill{background:rgba(255,255,255,.72)!important;color:var(--nk)!important;box-shadow:none!important;padding:3px 10px!important}
+html:not(.dark) .note-inner .u-pill .u-emo{display:none}
+html:not(.dark) .note-inner .u-pill::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--u);display:inline-block}
+html:not(.dark) .note-inner .note-more-btn{background:rgba(255,255,255,.55)!important;border-radius:999px!important}
+html:not(.dark) .note-content{padding:6px 16px 14px!important}
+html:not(.dark) .note-content h3{font-size:15.5px!important;font-weight:700!important;letter-spacing:-.01em}
+html:not(.dark) .note-content .note-body-scroll{color:var(--sb-card-body)}
+html:not(.dark) .note-content .border-t{border-color:rgba(30,34,53,.08)!important}
+html:not(.dark) .note-content .bg-black\/5{background:rgba(255,255,255,.6)!important;border-radius:999px!important}
+html:not(.dark) .sec-panel,html:not(.dark) .bm-panel.sec-panel{background:var(--sb-panel);border:0;border-radius:28px;box-shadow:0 30px 60px -24px rgba(30,41,82,.4)}
+@media (max-width:760px){html:not(.dark) .sec-panel,html:not(.dark) .bm-panel.sec-panel{border-radius:28px 28px 0 0}}
+html:not(.dark) .sec-panel.sec-full{border-radius:0}
+html:not(.dark) .sec-primary{border-radius:var(--sb-r-ctl)}
+html:not(.dark) .sec-c-cal{background:var(--sb-accent)}
+html:not(.dark) .cal-today .cal-num{background:var(--sb-accent)}html:not(.dark) .cal-today .cal-dow{color:var(--sb-accent)}
+html:not(.dark) .cal-item{border-radius:16px}
+html:not(.dark) #zoomControls,html:not(.dark) #trashCan{border:0!important;border-radius:999px!important;background:var(--sb-surface)!important;box-shadow:0 6px 18px -8px rgba(30,41,82,.35)!important}
+html:not(.dark) .sec-tabbar{background:var(--sb-surface);border:0;box-shadow:0 -8px 24px -16px rgba(30,41,82,.35)}
+html:not(.dark) .sec-tabbar button{border-radius:999px}
+html:not(.dark) .sec-tabbar button.sec-on,html:not(.dark) .sec-tabbar button.sec-open{background:var(--sb-accent);color:var(--sb-accent-ink)}
+/* strings use the slot colours */
+.link-line{stroke:var(--sb-string);stroke-width:var(--sb-string-w)}
+.link-arrow,.link-pin{fill:var(--sb-pin)}
+html.dark{--sb-string:#FB7185;--sb-pin:#FB7185}
+/* ===== v2.9 theme slots (turned on by classes a theme pack puts on <html>) ===== */
+html.th-pack body{background:var(--sb-canvas)!important}
+html.th-pack #boardScroller.whiteboard-grid{background-color:var(--sb-canvas)!important;background-image:none!important}
+html.th-pack.th-pattern-dots #boardScroller.whiteboard-grid{background-image:radial-gradient(var(--sb-pattern) 1.3px,transparent 0)!important;background-size:24px 24px!important}
+html.th-pack.th-pattern-grid #boardScroller.whiteboard-grid{background-image:linear-gradient(var(--sb-pattern) 1px,transparent 1px),linear-gradient(90deg,var(--sb-pattern) 1px,transparent 1px)!important;background-size:40px 40px!important}
+/* background picture: a still wallpaper behind the board (it doesn't scroll with the notes) */
+html.th-bg body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background-color:var(--sb-canvas);background-image:linear-gradient(rgba(0,0,0,var(--sb-bg-dim)),rgba(0,0,0,var(--sb-bg-dim))),var(--sb-bg-image);background-position:center;background-size:auto,cover;background-repeat:no-repeat;filter:blur(var(--sb-bg-blur))}
+html.th-bg-tile body::before{background-size:auto,var(--sb-bg-tile) auto;background-repeat:no-repeat,repeat;background-position:0 0}
+html.th-bg-contain body::before{background-size:auto,contain}
+html.th-bg.th-pack #boardScroller.whiteboard-grid{background-color:transparent!important}
+
+/* glass surfaces: bars and pop-ups let the background show through */
+html.th-glass #topBar,html.th-glass .sb-side,html.th-glass .sec-panel,html.th-glass .sec-tabbar{-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3)}
+html.th-glass:not(.dark) #topBar{background:var(--sb-bar)}
+html.th-glass:not(.dark) .sb-side{background:var(--sb-side)}
+html.th-glass:not(.dark) .sec-panel,html.th-glass:not(.dark) .bm-panel.sec-panel{background:var(--sb-panel)}
+/* dark packs: the chrome takes the pack's colours */
+html.dark.th-pack #topBar{background:var(--sb-bar);border-color:var(--sb-line)}
+html.dark.th-pack .sb-side{background:var(--sb-side);border-color:var(--sb-line)}
+html.dark.th-pack .sec-panel,html.dark.th-pack .bm-panel.sec-panel{background:var(--sb-panel);border-color:var(--sb-line)}
+html.dark.th-pack #addNoteBtn,html.dark.th-pack .sec-tab.sec-on,html.dark.th-pack .sec-primary,html.dark.th-pack .cal-today .cal-num{background:var(--sb-accent);color:var(--sb-accent-ink)}
+html.dark.th-pack .sec-tab.sec-open{background:var(--sb-accent-soft);color:var(--sb-accent-soft-ink);box-shadow:none}
+html.dark.th-pack .bg-col-head{background:var(--sb-surface)!important;border-color:var(--sb-line)!important}
+html.dark.th-pack .sec-tabbar button.sec-on,html.dark.th-pack .sec-tabbar button.sec-open{background:var(--sb-accent-soft);color:var(--sb-accent-soft-ink)}
+/* columns */
+html.th-cols-line .bg-col-head{background:transparent!important;border:0!important;box-shadow:none!important;border-bottom:1px solid var(--sb-line)!important;border-radius:0!important}
+html.th-cols-plain .bg-col-head{background:transparent!important;border:0!important;box-shadow:none!important}
+html.th-cols-line .bg-col-head>span:first-child,html.th-cols-plain .bg-col-head>span:first-child{background:transparent}
+/* note fill = the pack's surface colour instead of the pastel note colour */
+html.th-pack.th-fill-surface:not(.dark) .note-inner{background:var(--sb-surface)!important}
+/* STAMP notes: perforated edge, frame and an emoji postmark for each urgency */
+html.th-pack.th-notes-stamp .note-inner{background:var(--sb-surface)!important;border:0!important;border-radius:3px!important;box-shadow:var(--sb-card-shadow)!important;color:var(--sb-card-ink)!important;outline:1.5px solid var(--u);outline-offset:-10px}
+html.th-pack.th-notes-stamp .note-inner>.u-strip{display:none}
+html.th-pack.th-notes-stamp .note-inner .drag-handle{background:transparent!important;padding:16px 16px 2px 20px}
+html.th-pack.th-notes-stamp .note-inner .u-pill{background:transparent!important;color:var(--u)!important;box-shadow:none!important;padding:0!important;letter-spacing:.16em}
+html.th-pack.th-notes-stamp .note-inner .u-pill::before{display:none}
+html.th-pack.th-notes-stamp .note-inner .u-pill{gap:10px!important}
+html.th-pack.th-notes-stamp .note-inner .u-pill .u-emo{display:grid!important;place-items:center;width:42px;height:42px;flex:none;box-sizing:border-box;border-radius:50%;border:1.5px dashed color-mix(in srgb,var(--u) 60%,transparent);font-size:22px;line-height:1;letter-spacing:0;transform:rotate(-12deg);background:var(--mark-img,none) center/26px no-repeat}
+html.th-pack.th-notes-stamp .note-inner .note-more-btn{background:transparent!important}
+html.th-pack.th-notes-stamp .note-content{padding:4px 20px 18px!important}
+html.th-pack.th-notes-stamp .note-content h3{font-weight:800!important;color:var(--sb-card-ink)}
+html.th-pack.th-notes-stamp .note-content .note-body-scroll{color:var(--sb-card-body)}
+html.th-pack.th-notes-stamp .note-content .bg-black\/5{background:transparent!important;border-radius:0!important}
+
+html.th-pack.th-notes-stamp .note-card::after{content:"";position:absolute;inset:-5px;pointer-events:none;z-index:3;background:radial-gradient(circle,var(--sb-canvas) 4.4px,transparent 5px) 2px 0/14px 10px repeat-x,radial-gradient(circle,var(--sb-canvas) 4.4px,transparent 5px) 2px 100%/14px 10px repeat-x,radial-gradient(circle,var(--sb-canvas) 4.4px,transparent 5px) 0 2px/10px 14px repeat-y,radial-gradient(circle,var(--sb-canvas) 4.4px,transparent 5px) 100% 2px/10px 14px repeat-y}
+/* GLASS notes: frosted, so the photo shows through */
+html.th-pack.th-notes-glass:not(.dark) .note-inner{background:rgba(255,255,255,var(--sb-glass))!important;-webkit-backdrop-filter:blur(14px) saturate(1.25);backdrop-filter:blur(14px) saturate(1.25);border:1px solid rgba(255,255,255,.75)!important}
+html.th-pack.th-notes-glass .note-inner .u-pill{background:rgba(255,255,255,.82)!important;color:#1F2937!important}
+html.th-pack.th-notes-glass .note-content .bg-black\/5{background:rgba(255,255,255,.55)!important}
+/* NEON notes: dark card, glowing edge in the urgency colour */
+html.th-pack.th-notes-neon .note-inner{background:var(--sb-surface)!important;border:1.5px solid var(--u)!important;box-shadow:0 0 22px -2px color-mix(in srgb,var(--u) 55%,transparent),0 16px 30px -12px rgba(0,0,0,.6)!important;color:var(--sb-card-ink)!important}
+html.th-pack.th-notes-neon .note-inner>.u-strip{display:none}
+html.th-pack.th-notes-neon .note-inner .drag-handle{background:transparent!important;padding:12px 14px 4px}
+html.th-pack.th-notes-neon .note-inner .u-pill{background:color-mix(in srgb,var(--u) 15%,transparent)!important;color:var(--u)!important;box-shadow:none!important;padding:3px 10px!important}
+html.th-pack.th-notes-neon .note-inner .u-pill .u-emo{display:none}
+html.th-pack.th-notes-neon .note-content{padding:6px 16px 14px!important}
+html.th-pack.th-notes-neon .note-content h3{color:var(--sb-card-ink)}
+html.th-pack.th-notes-neon .note-content .note-body-scroll{color:var(--sb-card-body)}
+html.th-pack.th-notes-neon .note-content .bg-black\/5,html.th-pack.th-notes-neon .note-content .dark\:bg-white\/10{background:rgba(255,255,255,.06)!important}
+html.th-pack.th-notes-neon .note-content .border-t{border-color:rgba(255,255,255,.08)!important}
+/* strings */
+.link-glow{fill:none;stroke:var(--sb-string);stroke-opacity:.42;stroke-width:calc(var(--sb-string-w) * 2.6);stroke-linecap:round}
+.link-glow-wide{stroke-opacity:.18;stroke-width:calc(var(--sb-string-w) * 5.5)}
+html.th-strings-glow .link-core{stroke:color-mix(in srgb,var(--sb-string) 25%,#fff)}
+.link-base{fill:none;stroke:#fff;stroke-width:calc(var(--sb-string-w) * 1.4 + 3px);stroke-linecap:round}
+.link-dash{stroke-dasharray:12 12;stroke-linecap:butt}
+.link-alt{stroke:var(--sb-string-alt)!important;stroke-dashoffset:12}
+.link-faint{stroke-opacity:.3}
+.link-sprite{pointer-events:none}
+/* Settings → Themes */
+.th-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:10px}
+.th-card{display:flex;flex-direction:column;border-radius:16px;border:1.5px solid #e2e8f0;background:#fff;overflow:hidden}
+html.dark .th-card{background:#0f172a;border-color:#334155}
+.th-card.th-on{border-color:var(--sb-accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--sb-accent) 35%,transparent)}
+.th-pick{display:flex;flex-direction:column;gap:4px;padding:8px 8px 10px;border:0;background:transparent;text-align:left;color:inherit;font:inherit;cursor:pointer}
+.th-prev{position:relative;display:block;height:64px;border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)}
+.th-prev i{position:absolute;top:12px;width:38%;height:34px;border-radius:7px;border:2px solid;box-sizing:border-box}
+.th-prev i:first-child{left:8%}.th-prev i:nth-child(2){left:54%;top:20px}
+.th-prev b{position:absolute;left:8%;bottom:6px;width:30%;height:6px;border-radius:3px}
+.th-name{font-size:13.5px;font-weight:800;margin-top:2px}
+.th-name em{font-style:normal;font-size:11px;font-weight:700;color:var(--sb-accent);margin-left:4px}
+.th-sub{font-size:11.5px;color:#64748b;line-height:1.35}
+.th-acts{display:flex;gap:6px;padding:0 8px 8px;flex-wrap:wrap}
+.th-act{flex:1;min-height:32px;padding:0 8px;border:0;border-radius:8px;background:#f1f5f9;color:#334155;font:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
+html.dark .th-act{background:#1e293b;color:#cbd5e1}
+/* dark defaults for the slots a dark pack doesn't set */
+html.dark{--sb-canvas:#0B1120;--sb-surface:#1E293B;--sb-ink:#F1F5F9;--sb-muted:#94A3B8;--sb-line:#1E293B;--sb-bar:rgba(15,23,42,.95);--sb-side:#0F172A;--sb-panel:#0F172A;--sb-chip:#1E293B;--sb-card-ink:#F1F5F9;--sb-card-body:#CBD5E1;--sb-accent:#6366F1;--sb-accent-soft:#1E1B4B;--sb-accent-soft-ink:#C7D2FE;--sb-pattern:rgba(148,163,184,.12)}
+
+html.th-pack .link-arrow,html.th-pack .link-pin{fill:var(--sb-pin)!important}
+html.th-pack .link-line{stroke:var(--sb-string)!important}
+html.th-pack.th-strings-glow .link-core{stroke:color-mix(in srgb,var(--sb-string) 25%,#fff)!important}
+html.th-pack .link-alt{stroke:var(--sb-string-alt)!important}
+.th-prev{background-size:cover;background-position:center}

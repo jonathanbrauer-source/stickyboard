@@ -9,7 +9,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '2.8.0';
+  const APP_VERSION = '2.9.0';
   const LEGACY_STORAGE_KEY = 'stickyboard_studio_v1';
   const IS_EXTENSION = location.protocol === 'chrome-extension:';
   const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -1072,12 +1072,19 @@
 
   // ==================== THEME / HEADER SYNC ====================
   function applyTheme() {
-    const dark = state.theme === 'dark';
+    // a theme pack can be light-only or dark-only; otherwise the Dark mode switch decides
+    const forced = typeof themeForcedMode === 'function' ? themeForcedMode() : null;
+    const dark = forced ? forced === 'dark' : state.theme === 'dark';
     document.documentElement.classList.toggle('dark', dark);
     document.documentElement.classList.toggle('light', !dark);
-    if (els.themeColorMeta) els.themeColorMeta.setAttribute('content', dark ? '#0f172a' : '#ffffff');
+    const bar = activeTheme && (activeTheme.manifest.tokens.canvas || activeTheme.manifest.tokens.bar);
+    if (els.themeColorMeta) els.themeColorMeta.setAttribute('content', bar && /^#/.test(bar) ? bar : dark ? '#0f172a' : '#EEF1F7');
     const sw = $('themeToggleBtn');
-    if (sw) sw.checked = dark;
+    if (sw) {
+      sw.checked = dark;
+      sw.disabled = !!forced;
+      sw.title = forced ? 'Set by the theme in use' : '';
+    }
   }
 
   function syncFilterButtons() {
@@ -1179,6 +1186,8 @@
 
     const card = el('div', `note-card absolute ${isCompact ? 'w-[245px]' : 'w-[295px] sm:w-[315px]'}`);
     card.dataset.noteId = note.id;
+    card.dataset.urgency = URGENCY_CONFIG[note.urgency] ? note.urgency : 'normal';
+    card.dataset.color = NOTE_COLORS[note.color] ? note.color : 'amber';
     card.style.left = `${note.x}px`;
     card.style.top = `${note.y}px`;
     card.style.zIndex = note.zIndex;
@@ -1189,15 +1198,16 @@
       ['note-inner relative rounded-2xl border-2 transition-shadow duration-150 flex flex-col overflow-hidden', colorStyle.cardLight, colorStyle.cardDark, 'shadow-note dark:shadow-note-dark hover:shadow-note-hover'].join(' ')
     );
     card.appendChild(inner);
-    inner.appendChild(el('div', `h-1.5 w-full ${urgencyInfo.stripeClass}`));
+    inner.appendChild(el('div', `u-strip h-1.5 w-full ${urgencyInfo.stripeClass}`));
 
     // Drag handle header
     const header = el('div', `drag-handle flex items-center justify-between gap-1.5 px-3 py-2 cursor-grab active:cursor-grabbing ${colorStyle.headerTint}`);
     const leftMeta = el('div', 'flex items-center gap-1.5 min-w-0');
-    const urgencyPill = el('button', `px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-wider flex items-center gap-1 cursor-pointer transition hover:scale-105 ${urgencyInfo.badgeClass}`);
+    const urgencyPill = el('button', `u-pill px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-wider flex items-center gap-1 cursor-pointer transition hover:scale-105 ${urgencyInfo.badgeClass}`);
     urgencyPill.type = 'button';
     urgencyPill.title = 'Tap to cycle urgency';
-    urgencyPill.innerHTML = `<span>${urgencyInfo.emoji}</span><span>${urgencyInfo.label}</span>`;
+    const themed = themeUrgency(note.urgency);
+    urgencyPill.innerHTML = `<span class="u-emo">${themed.markImage ? '' : bmEsc(themed.mark || urgencyInfo.emoji)}</span><span class="u-lab">${bmEsc(themed.label || urgencyInfo.label)}</span>`;
     urgencyPill.addEventListener('click', (e) => {
       e.stopPropagation();
       cycleNoteUrgency(note.id);
@@ -2876,6 +2886,42 @@
     const syncTemplatesFile = () =>
       syncSmall('templates.json', () => templates, normalizeTemplates, mergeTemplates, templatesShared, applyTemplatesFromSync, (x) => !x.list.length && !Object.keys(x.deleted).length, 'stickyboard-templates');
 
+    /** themes.json is the small list; each pack (pictures included) is its own file, written once per change. */
+    async function syncThemes() {
+      await syncSmall('themes.json', () => themeIndex, normalizeThemeIndex, mergeThemeIndex, themeShared, applyThemeIndexFromSync, (x) => !x.list.length && !Object.keys(x.deleted).length, 'stickyboard-themes');
+      const known = (cfg.themeFiles = cfg.themeFiles || {});
+      const remember = (id, path) => (known[id] = [...new Set([...(known[id] || []), path])]);
+      for (const t of [...themeIndex.list]) {
+        const path = themeFilePath(t);
+        const body = await loadThemeBody(t.id);
+        if (body && body.rev === t.rev) {
+          if (!(known[t.id] || []).includes(path)) {
+            const payload = { format: 'stickyboard-theme-body', version: 1, id: t.id, rev: t.rev, manifest: body.manifest, assets: body.assets, userImage: body.userImage || null };
+            await putNewFile(path, textToB64(JSON.stringify(payload)), `StickyBoard: theme “${t.name}” (${cfg.device})`);
+            remember(t.id, path);
+          }
+        } else if (!body || body.rev < t.rev) {
+          const got = await repoGetText(path);
+          if (!got) continue; // the device that added it hasn't uploaded it yet
+          try {
+            await receiveThemeBody(t, JSON.parse(got.text));
+            remember(t.id, path);
+          } catch (err) {
+            console.warn('Theme pack from sync was rejected', t.id, err);
+            continue;
+          }
+        }
+        for (const old of (known[t.id] || []).filter((x) => x !== path)) {
+          await deleteFile(old, `StickyBoard: replace theme “${t.name}” (${cfg.device})`);
+          known[t.id] = known[t.id].filter((x) => x !== old);
+        }
+      }
+      for (const id of Object.keys(themeIndex.deleted)) {
+        for (const old of known[id] || []) await deleteFile(old, `StickyBoard: remove theme (${cfg.device})`);
+        delete known[id];
+      }
+    }
+
     async function uploadSnapshots() {
       const list = (await DB.get('kv', 'snapshots').catch(() => null)) || [];
       for (const s of list) {
@@ -2936,6 +2982,7 @@
       await syncBookmarks();
       await syncSettingsFile();
       await syncTemplatesFile();
+      await syncThemes();
       await syncBoard(liveCtx());
       for (const b of [...boardsIndex.boards]) {
         if (b.id === boardsIndex.activeId) continue;
@@ -3531,9 +3578,40 @@
     return { x: cx + dx * s, y: cy + dy * s };
   }
 
+  /** Pictures placed along a string (a chain, a garland…), turned to follow the curve. */
+  function stringSprites(g, s, q, e, ts) {
+    const P = (t) => [(1 - t) * (1 - t) * s.x + 2 * (1 - t) * t * q.x + t * t * e.x, (1 - t) * (1 - t) * s.y + 2 * (1 - t) * t * q.y + t * t * e.y];
+    const pts = [];
+    let len = 0;
+    let prev = P(0);
+    for (let i = 0; i <= 80; i++) {
+      const p = P(i / 80);
+      len += Math.hypot(p[0] - prev[0], p[1] - prev[1]);
+      pts.push({ x: p[0], y: p[1], l: len });
+      prev = p;
+    }
+    const size = ts.size || 18;
+    let k = 0;
+    for (let at = (ts.spacing || 16) / 2, j = 1; at < len && k < 400; at += ts.spacing || 16, k++) {
+      while (j < pts.length - 1 && pts[j].l < at) j++;
+      const a = pts[j - 1];
+      const b = pts[j];
+      const f = b.l > a.l ? (at - a.l) / (b.l - a.l) : 0;
+      const x = a.x + (b.x - a.x) * f;
+      const y = a.y + (b.y - a.y) * f;
+      const ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI + (ts.alternate && k % 2 ? 90 : 0);
+      const img = document.createElementNS(SVGNS, 'image');
+      img.setAttribute('href', ts.spriteUrl);
+      img.setAttributeNS('http://www.w3.org/1999/xlink', 'href', ts.spriteUrl);
+      Object.entries({ x: -size / 2, y: -size / 2, width: size, height: size, class: 'link-sprite', transform: `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${ang.toFixed(1)})` }).forEach(([key, val]) => img.setAttribute(key, val));
+      g.appendChild(img);
+    }
+  }
+
   function renderLinks() {
     linksRaf = 0;
     if (!els.linksG) return;
+    const ts = themeStrings();
     const frag = document.createDocumentFragment();
     for (const l of state.links || []) {
       const A = boxOf(l.from);
@@ -3552,16 +3630,27 @@
       const hit = document.createElementNS(SVGNS, 'path');
       hit.setAttribute('d', d);
       hit.setAttribute('class', 'link-hit');
-      const line = document.createElementNS(SVGNS, 'path');
-      line.setAttribute('d', d);
-      line.setAttribute('class', 'link-line');
-      line.setAttribute('marker-end', 'url(#sbArrow)');
+      const path = (cls) => {
+        const p = document.createElementNS(SVGNS, 'path');
+        p.setAttribute('d', d);
+        p.setAttribute('class', cls);
+        return p;
+      };
+      g.appendChild(hit);
+      // the theme decides what a string looks like: line, dashed, glowing tube, airmail stripe, or pictures
+      if (ts.style === 'glow') g.append(path('link-glow link-glow-wide'), path('link-glow'));
+      if (ts.style === 'airmail') g.appendChild(path('link-base'));
+      const line = path(`link-line${ts.style === 'dashed' || ts.style === 'airmail' ? ' link-dash' : ''}${ts.style === 'sprite' ? ' link-faint' : ''}${ts.style === 'glow' ? ' link-core' : ''}`);
+      if (ts.arrow !== false && ts.style !== 'airmail' && ts.style !== 'sprite') line.setAttribute('marker-end', 'url(#sbArrow)');
+      g.appendChild(line);
+      if (ts.style === 'airmail') g.appendChild(path('link-line link-dash link-alt'));
+      if (ts.style === 'sprite' && ts.spriteUrl) stringSprites(g, s, { x: qx, y: qy }, e, ts);
       const pin = document.createElementNS(SVGNS, 'circle');
       pin.setAttribute('cx', s.x.toFixed(1));
       pin.setAttribute('cy', s.y.toFixed(1));
       pin.setAttribute('r', '4.5');
       pin.setAttribute('class', 'link-pin');
-      g.append(hit, line, pin);
+      g.appendChild(pin);
       frag.appendChild(g);
     }
     els.linksG.replaceChildren(frag);
@@ -4491,6 +4580,11 @@
           (async () => {
             await applySettingsFromSync(mergeSettings(settings, normalizeSettings(await DB.get('kv', 'settings').catch(() => null))));
             await applyTemplatesFromSync(mergeTemplates(templates, normalizeTemplates(await DB.get('kv', 'templates').catch(() => null))));
+            // another tab may have added a theme pack or a photo: drop cached bodies so they reload
+            themeBodies.clear();
+            await applyThemeIndexFromSync(mergeThemeIndex(themeIndex, normalizeThemeIndex(await DB.get('kv', 'themes').catch(() => null))));
+            if (themeUi.active !== SOFT_ID) await applyActiveTheme();
+            renderThemeList();
           })();
         else if (m.type === 'board-saved' && m.from !== TAB_ID && m.boardId === boardsIndex.activeId) {
           clearTimeout(tabMergeTimer);
@@ -5721,6 +5815,438 @@
     state.notes.forEach((n) => (n.bookmarks || []).length && now.add(n.id));
     if (!currentDrag) new Set([...nbmLibNotes, ...now]).forEach((id) => findNote(id) && refreshCard(id));
     nbmLibNotes = now;
+  }
+
+  // ==================== THEMES (theme packs: swap the whole look like a wallpaper) ====================
+  /*
+   * The base look (Soft) is CSS driven by --sb-* variables ("slots"). A theme pack is a .sbtheme file (a zip with
+   * theme.json + its pictures) or a .json file that fills some slots; anything it leaves out falls back to Soft.
+   * No code and no raw CSS are accepted: only known keys, checked colours and numbers, and image files.
+   * Installed packs sync to the notes repo (themes.json + themes/<id>-<rev>.json). The active theme is per device.
+   */
+  const THEME_FORMAT = 'stickyboard-theme';
+  const THEME_MAX_BYTES = 8 * 1024 * 1024;
+  const THEME_ASSET_MAX = 5 * 1024 * 1024;
+  const SOFT_ID = 'soft';
+  let themeIndex = { list: [], deleted: {} }; // synced as themes.json
+  let themeUi = { active: SOFT_ID }; // this device only (kv theme_ui)
+  const themeBodies = new Map(); // id -> { id, rev, manifest, assets, userImage }
+  let activeTheme = null; // { manifest, body } in use, or null for Soft
+
+  const T_VAR = { canvas: 'canvas', surface: 'surface', ink: 'ink', muted: 'muted', line: 'line', accent: 'accent', accentInk: 'accent-ink', accentSoft: 'accent-soft', accentSoftInk: 'accent-soft-ink', bar: 'bar', side: 'side', panel: 'panel', chip: 'chip', cardInk: 'card-ink', cardBody: 'card-body', string: 'string', stringAlt: 'string-alt', pin: 'pin', urgent: 'urgent', soon: 'soon', normal: 'normal', info: 'info', pattern: 'pattern' };
+  const isColor = (v) => typeof v === 'string' && (/^#[0-9a-f]{3,8}$/i.test(v) || /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(,\s*(0|1|0?\.\d+)\s*)?\)$/i.test(v) || v === 'transparent');
+  const isShadow = (v) => typeof v === 'string' && v.length <= 240 && /^[#\w\s.,()%-]+$/.test(v) && !/url|expression|var|attr|image/i.test(v);
+  const isDataImage = (v) => typeof v === 'string' && v.length < THEME_ASSET_MAX * 1.4 && /^data:image\/(svg\+xml|png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(v);
+  const tNum = (v, lo, hi, d) => (v != null && v !== '' && Number.isFinite(+v) ? clamp(+v, lo, hi) : d);
+  const tPick = (v, list, d) => (list.includes(v) ? v : d);
+  const tText = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, n);
+  const tMark = (v) => [...tText(v, 24).replace(/["'\;{}]/g, '')].slice(0, 4).join('');
+  const themeSlug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+
+  /** Check a pack and keep only what the app understands. Throws a plain-English Error when something is wrong. */
+  function sanitizeTheme(raw, assets = {}) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('theme.json is missing or isn’t valid');
+    if (raw.format && !String(raw.format).startsWith(THEME_FORMAT)) throw new Error('That file isn’t a StickyBoard theme pack');
+    const name = tText(raw.name, 40) || 'Theme';
+    let id = themeSlug(raw.id) || themeSlug(name) || 'theme';
+    if (id === SOFT_ID) id = 'soft-pack';
+    const used = new Set();
+    const asset = (ref, what) => {
+      if (ref == null || ref === '') return null;
+      const key = String(ref).replace(/^\.?\//, '');
+      if (!isDataImage(assets[key])) throw new Error(`theme.json uses “${key}” for ${what}, but that picture isn’t in the pack`);
+      used.add(key);
+      return key;
+    };
+    const t = raw.tokens && typeof raw.tokens === 'object' ? raw.tokens : {};
+    const tokens = {};
+    for (const k of Object.keys(T_VAR)) if (isColor(t[k])) tokens[k] = t[k];
+    if (t.radiusCard != null) tokens.radiusCard = tNum(t.radiusCard, 0, 40, 22);
+    if (t.radiusControl != null) tokens.radiusControl = tNum(t.radiusControl, 0, 999, 999);
+    if (isShadow(t.cardShadow)) tokens.cardShadow = t.cardShadow;
+    if (t.stringWidth != null) tokens.stringWidth = tNum(t.stringWidth, 1, 10, 2.5);
+    const b = raw.background && typeof raw.background === 'object' ? raw.background : {};
+    const background = {
+      image: b.image === 'user' ? 'user' : asset(b.image, 'the background'),
+      fallback: b.image === 'user' ? asset(b.fallback, 'the background shown until a photo is picked') : null,
+      size: tPick(b.size, ['cover', 'tile', 'contain'], 'cover'),
+      tile: tNum(b.tile, 24, 1600, 360),
+      dim: tNum(b.dim, 0, 0.85, 0),
+      blur: tNum(b.blur, 0, 30, 0),
+      pattern: tPick(b.pattern, ['none', 'dots', 'grid'], 'none'),
+      userHint: tText(b.userHint, 80),
+    };
+    const n = raw.notes && typeof raw.notes === 'object' ? raw.notes : {};
+    const urgency = {};
+    for (const u of URGENCY_ORDER) {
+      const x = (n.urgency && n.urgency[u]) || {};
+      urgency[u] = { label: tText(x.label, 12).toUpperCase(), mark: tMark(x.mark), markImage: asset(x.markImage, `the ${u} mark`) };
+      if (isColor(x.color)) tokens[u] = x.color;
+    }
+    const notes = { style: tPick(n.style, ['card', 'stamp', 'glass', 'neon'], 'card'), fill: tPick(n.fill, ['tint', 'surface'], 'tint'), glass: tNum(n.glass, 0.15, 0.95, 0.62), urgency };
+    const st = raw.strings && typeof raw.strings === 'object' ? raw.strings : {};
+    const strings = { style: tPick(st.style, ['line', 'dashed', 'glow', 'airmail', 'sprite'], 'line'), sprite: asset(st.sprite, 'the string picture'), size: tNum(st.size, 6, 64, 18), spacing: tNum(st.spacing, 4, 96, 16), alternate: !!st.alternate, arrow: st.arrow !== false };
+    if (strings.style === 'sprite' && !strings.sprite) strings.style = 'line';
+    const manifest = {
+      format: `${THEME_FORMAT}@1`, id, name, version: tText(raw.version, 16) || '1.0', author: tText(raw.author, 60), description: tText(raw.description, 240),
+      mode: tPick(raw.mode, ['light', 'dark', 'any'], 'any'), preview: asset(raw.preview, 'the preview picture'),
+      tokens, background, notes, strings,
+      columns: { style: tPick((raw.columns || {}).style, ['pill', 'line', 'plain'], 'pill') },
+      surfaces: { glass: !!(raw.surfaces || {}).glass },
+    };
+    const kept = {};
+    for (const k of used) kept[k] = assets[k];
+    return { manifest, assets: kept };
+  }
+
+  // ---------- reading a pack file (.sbtheme / .zip / .json) ----------
+  const ASSET_TYPES = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+  const bytesToDataUrl = (bytes, type) =>
+    new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = () => rej(new Error('Couldn’t read a picture in the pack'));
+      r.readAsDataURL(new Blob([bytes], { type }));
+    });
+  async function readZip(buf) {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    let eocd = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('That zip file looks damaged');
+    const count = dv.getUint16(eocd + 10, true);
+    if (count > 400) throw new Error('That pack has too many files');
+    let p = dv.getUint32(eocd + 16, true);
+    const out = new Map();
+    for (let k = 0; k < count; k++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('That zip file looks damaged');
+      const method = dv.getUint16(p + 10, true);
+      const csize = dv.getUint32(p + 20, true);
+      const usize = dv.getUint32(p + 24, true);
+      const nlen = dv.getUint16(p + 28, true);
+      const xlen = dv.getUint16(p + 30, true);
+      const clen = dv.getUint16(p + 32, true);
+      const lho = dv.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nlen)).replace(/\\/g, '/');
+      p += 46 + nlen + xlen + clen;
+      if (name.endsWith('/') || usize > THEME_ASSET_MAX * 2 || name.includes('__MACOSX') || /(^|\/)\./.test(name)) continue;
+      const start = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true);
+      const data = buf.subarray(start, start + csize);
+      if (method === 0) out.set(name, data);
+      else if (method === 8) {
+        if (typeof DecompressionStream === 'undefined') throw new Error('This browser can’t open zipped packs; use the .json version of the pack');
+        const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        out.set(name, new Uint8Array(await new Response(stream).arrayBuffer()));
+      }
+    }
+    return out;
+  }
+  async function readThemeFile(file) {
+    if (file.size > THEME_MAX_BYTES) throw new Error(`That pack is ${formatSize(file.size)}; the limit is ${formatSize(THEME_MAX_BYTES)}`);
+    const buf = new Uint8Array(await file.arrayBuffer());
+    if (!(buf[0] === 0x50 && buf[1] === 0x4b)) {
+      let raw;
+      try {
+        raw = JSON.parse(new TextDecoder().decode(buf));
+      } catch (_) {
+        throw new Error('Pick a theme pack (.sbtheme, .zip or .json)');
+      }
+      const assets = {};
+      for (const [k, v] of Object.entries((raw && raw.assets) || {})) if (isDataImage(v)) assets[k.replace(/^\.?\//, '')] = v;
+      return sanitizeTheme(raw && raw.theme ? raw.theme : raw, assets);
+    }
+    const files = await readZip(buf);
+    const jsonPath = [...files.keys()].filter((f) => /(^|\/)theme\.json$/i.test(f)).sort((a, b) => a.split('/').length - b.split('/').length)[0];
+    if (!jsonPath) throw new Error('There’s no theme.json inside that pack');
+    const root = jsonPath.slice(0, jsonPath.length - 'theme.json'.length);
+    let raw;
+    try {
+      raw = JSON.parse(new TextDecoder().decode(files.get(jsonPath)));
+    } catch (e) {
+      throw new Error(`theme.json has a typo: ${e.message}`);
+    }
+    const assets = {};
+    for (const [f, bytes] of files) {
+      if (!f.startsWith(root) || f === jsonPath) continue;
+      const type = ASSET_TYPES[(f.split('.').pop() || '').toLowerCase()];
+      if (type && bytes.length <= THEME_ASSET_MAX) assets[f.slice(root.length)] = await bytesToDataUrl(bytes, type);
+    }
+    return sanitizeTheme(raw, assets);
+  }
+
+  // ---------- storage ----------
+  function normalizeThemeIndex(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const list = (Array.isArray(r.list) ? r.list : [])
+      .filter((t) => t && themeSlug(t.id) && t.id !== SOFT_ID)
+      .map((t) => ({ id: themeSlug(t.id), name: tText(t.name, 40) || 'Theme', version: tText(t.version, 16), rev: Number(t.rev) || 0, addedAt: Number(t.addedAt) || 0, swatch: (Array.isArray(t.swatch) ? t.swatch : []).filter(isColor).slice(0, 4) }))
+      .sort((a, b) => a.addedAt - b.addedAt || (a.id < b.id ? -1 : 1));
+    return { list, deleted: bmTimes(r.deleted) };
+  }
+  function mergeThemeIndex(L, R) {
+    const deleted = { ...L.deleted };
+    for (const [k, t] of Object.entries(R.deleted || {})) deleted[k] = Math.max(deleted[k] || 0, t);
+    const m = new Map();
+    for (const t of [...L.list, ...R.list]) {
+      const p = m.get(t.id);
+      if (!p || t.rev > p.rev) m.set(t.id, t);
+    }
+    const list = [...m.values()].filter((t) => {
+      const d = deleted[t.id];
+      if (d && d >= t.rev) return false;
+      if (d) delete deleted[t.id];
+      return true;
+    });
+    return normalizeThemeIndex({ list, deleted });
+  }
+  const themeShared = (x) => ({ list: x.list, deleted: x.deleted });
+  const themeFilePath = (t) => `themes/${t.id}-${t.rev}.json`;
+  const swatchOf = (m) => [m.tokens.canvas || '#EEF1F7', m.tokens.accent || '#5B5BD6', m.tokens.urgent || '#F43F5E', m.tokens.surface || '#FFFFFF'];
+
+  async function loadThemeBody(id) {
+    if (themeBodies.has(id)) return themeBodies.get(id);
+    const b = await DB.get('kv', `themepack:${id}`).catch(() => null);
+    if (b && b.manifest) themeBodies.set(id, b);
+    return b && b.manifest ? b : null;
+  }
+  async function saveThemeBody(body) {
+    themeBodies.set(body.id, body);
+    await DB.put('kv', `themepack:${body.id}`, body);
+  }
+  async function persistThemeIndex() {
+    let merged = themeIndex;
+    await DB.update('kv', 'themes', (cur) => (merged = mergeThemeIndex(themeIndex, normalizeThemeIndex(cur)))).catch(() => {});
+    themeIndex = merged;
+  }
+  async function themesChanged() {
+    await persistThemeIndex();
+    if (tabChannel) tabChannel.postMessage({ type: 'settings-saved', from: TAB_ID });
+    Sync.requestSync();
+    renderThemeList();
+  }
+  async function applyThemeIndexFromSync(next) {
+    if (JSON.stringify(themeShared(next)) === JSON.stringify(themeShared(themeIndex))) return false;
+    themeIndex = next;
+    await persistThemeIndex();
+    for (const id of Object.keys(themeIndex.deleted)) {
+      themeBodies.delete(id);
+      DB.del('kv', `themepack:${id}`).catch(() => {});
+    }
+    if (themeUi.active !== SOFT_ID && !themeIndex.list.some((t) => t.id === themeUi.active)) await setActiveTheme(SOFT_ID, { quiet: true });
+    renderThemeList();
+    return true;
+  }
+  /** Called by sync with a pack body it downloaded (checked again here). */
+  async function receiveThemeBody(entry, data) {
+    const { manifest, assets } = sanitizeTheme(data && data.manifest, (data && data.assets) || {});
+    await saveThemeBody({ id: entry.id, rev: entry.rev, manifest: { ...manifest, id: entry.id }, assets, userImage: isDataImage(data.userImage) ? data.userImage : null });
+    if (themeUi.active === entry.id) await applyActiveTheme();
+    renderThemeList();
+  }
+  async function loadThemes() {
+    themeIndex = normalizeThemeIndex(await DB.get('kv', 'themes').catch(() => null));
+    const ui = await DB.get('kv', 'theme_ui').catch(() => null);
+    themeUi = { active: ui && typeof ui.active === 'string' ? ui.active : SOFT_ID };
+    await applyActiveTheme({ render: false });
+  }
+
+  // ---------- installing, removing, photos ----------
+  async function installThemePack(file) {
+    const { manifest, assets } = await readThemeFile(file);
+    const prev = themeIndex.list.find((t) => t.id === manifest.id);
+    const old = prev ? await loadThemeBody(manifest.id) : null;
+    const rev = Math.max(Date.now(), prev ? prev.rev + 1 : 0);
+    await saveThemeBody({ id: manifest.id, rev, manifest, assets, userImage: old ? old.userImage : null });
+    themeIndex.list = [...themeIndex.list.filter((t) => t.id !== manifest.id), { id: manifest.id, name: manifest.name, version: manifest.version, rev, addedAt: prev ? prev.addedAt : rev, swatch: swatchOf(manifest) }];
+    delete themeIndex.deleted[manifest.id];
+    await themesChanged();
+    return { manifest, replaced: !!prev };
+  }
+  async function removeThemePack(id) {
+    const t = themeIndex.list.find((x) => x.id === id);
+    if (!t) return;
+    themeIndex.list = themeIndex.list.filter((x) => x.id !== id);
+    themeIndex.deleted[id] = Math.max(Date.now(), t.rev + 1);
+    themeBodies.delete(id);
+    await DB.del('kv', `themepack:${id}`).catch(() => {});
+    if (themeUi.active === id) await setActiveTheme(SOFT_ID, { quiet: true });
+    await themesChanged();
+  }
+  /** Shrink a photo so packs stay small enough to sync (longest side 2200 px, JPEG). */
+  async function photoToDataUrl(file) {
+    if (!/^image\//.test(file.type)) throw new Error('Pick a photo');
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((res, rej) => {
+        const i = new Image();
+        i.onload = () => res(i);
+        i.onerror = () => rej(new Error('That photo couldn’t be opened'));
+        i.src = url;
+      });
+      const s = Math.min(1, 2200 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * s);
+      c.height = Math.round(img.naturalHeight * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.84);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  async function setThemePhoto(id, file) {
+    const body = await loadThemeBody(id);
+    const t = themeIndex.list.find((x) => x.id === id);
+    if (!body || !t) return;
+    const userImage = file ? await photoToDataUrl(file) : null;
+    const rev = Math.max(Date.now(), t.rev + 1);
+    await saveThemeBody({ ...body, rev, userImage });
+    t.rev = rev;
+    await themesChanged();
+    if (themeUi.active === id) await applyActiveTheme();
+  }
+  async function setActiveTheme(id, { quiet = false } = {}) {
+    themeUi.active = id === SOFT_ID || themeIndex.list.some((t) => t.id === id) ? id : SOFT_ID;
+    await DB.put('kv', 'theme_ui', themeUi).catch(() => {});
+    await applyActiveTheme();
+    renderThemeList();
+    if (!quiet) showToast(`🎨 Theme: ${themeUi.active === SOFT_ID ? 'Soft' : (themeIndex.list.find((t) => t.id === themeUi.active) || {}).name}`);
+  }
+
+  // ---------- applying ----------
+  const themeUrgency = (u) => (activeTheme && activeTheme.manifest.notes.urgency[u]) || {};
+  const themeStrings = () => {
+    if (!activeTheme) return { style: 'line', arrow: true };
+    const s = activeTheme.manifest.strings;
+    return { ...s, spriteUrl: s.sprite ? activeTheme.body.assets[s.sprite] : null };
+  };
+  const themeForcedMode = () => (activeTheme && activeTheme.manifest.mode !== 'any' ? activeTheme.manifest.mode : null);
+  function themeCss(m, body) {
+    const v = [];
+    for (const [k, val] of Object.entries(m.tokens)) if (T_VAR[k]) v.push(`--sb-${T_VAR[k]}:${val}`);
+    if (m.tokens.radiusCard != null) v.push(`--sb-r-card:${m.tokens.radiusCard}px`);
+    if (m.tokens.radiusControl != null) v.push(`--sb-r-ctl:${m.tokens.radiusControl}px`);
+    if (m.tokens.cardShadow) v.push(`--sb-card-shadow:${m.tokens.cardShadow}`);
+    if (m.tokens.stringWidth) v.push(`--sb-string-w:${m.tokens.stringWidth}px`);
+    v.push(`--sb-glass:${m.notes.glass}`, `--sb-bg-dim:${m.background.dim}`, `--sb-bg-blur:${m.background.blur}px`, `--sb-bg-tile:${m.background.tile}px`);
+    const bg = m.background.image === 'user' ? body.userImage || (m.background.fallback && body.assets[m.background.fallback]) : m.background.image ? body.assets[m.background.image] : null;
+    if (isDataImage(bg)) v.push(`--sb-bg-image:url("${bg}")`);
+    let css = `html.th-pack{${v.join(';')}}`;
+    for (const u of URGENCY_ORDER) {
+      const x = m.notes.urgency[u];
+      const img = x.markImage && body.assets[x.markImage];
+      css += `html.th-pack .note-card[data-urgency=${u}]{--mark:"${img ? '' : x.mark || ''}";--mark-img:${isDataImage(img) ? `url("${img}")` : 'none'}}`;
+    }
+    return css;
+  }
+  async function applyActiveTheme({ render = true } = {}) {
+    const root = document.documentElement;
+    let next = null;
+    if (themeUi.active !== SOFT_ID) {
+      const body = await loadThemeBody(themeUi.active);
+      if (body) next = { manifest: body.manifest, body };
+    }
+    activeTheme = next;
+    [...root.classList].filter((c) => c.startsWith('th-')).forEach((c) => root.classList.remove(c));
+    let style = $('sbThemeStyle');
+    if (!next) {
+      if (style) style.textContent = '';
+    } else {
+      const m = next.manifest;
+      if (!style) {
+        style = document.createElement('style');
+        style.id = 'sbThemeStyle';
+        document.head.appendChild(style);
+      }
+      style.textContent = themeCss(m, next.body);
+      const hasBg = m.background.image === 'user' ? !!(next.body.userImage || m.background.fallback) : !!m.background.image;
+      ['th-pack', `th-notes-${m.notes.style}`, `th-fill-${m.notes.fill}`, `th-strings-${m.strings.style}`, `th-cols-${m.columns.style}`, `th-pattern-${m.background.pattern}`, m.surfaces.glass && 'th-glass', hasBg && 'th-bg', hasBg && `th-bg-${m.background.size}`]
+        .filter(Boolean)
+        .forEach((c) => root.classList.add(c));
+    }
+    if (state) {
+      applyTheme();
+      if (render) {
+        renderNotes();
+        scheduleLinks();
+      }
+    }
+  }
+
+  // ---------- Settings → Themes ----------
+  function themeCardHTML(id, name, swatch, sub, isActive, extra = '', picture = null) {
+    const [canvas, accent, urgent, surface] = swatch;
+    const bg = isDataImage(picture) ? `background-color:${canvas};background-image:url('${picture}')` : `background:${canvas}`;
+    return `<div class="th-card${isActive ? ' th-on' : ''}" data-theme-card="${bmEsc(id)}">
+      <button type="button" class="th-pick" data-theme-pick="${bmEsc(id)}" aria-pressed="${isActive}" aria-label="Use the ${bmEsc(name)} theme">
+        <span class="th-prev" style="${bg}"><i style="background:${surface};border-color:${urgent}"></i><i style="background:${surface};border-color:${accent}"></i><b style="background:${accent}"></b></span>
+        <span class="th-name">${bmEsc(name)}${isActive ? ' <em>✓ In use</em>' : ''}</span><span class="th-sub">${bmEsc(sub)}</span></button>${extra}</div>`;
+  }
+  const themeLoading = new Set();
+  function renderThemeList() {
+    const box = $('themeList');
+    if (!box) return;
+    const cards = [themeCardHTML(SOFT_ID, 'Soft', ['#EEF1F7', '#5B5BD6', '#F43F5E', '#FFFFFF'], 'Built in · follows your dark mode setting', themeUi.active === SOFT_ID)];
+    for (const t of themeIndex.list) {
+      const body = themeBodies.get(t.id);
+      if (!body && !themeLoading.has(t.id)) {
+        themeLoading.add(t.id);
+        loadThemeBody(t.id).then((b) => b && renderThemeList()).finally(() => themeLoading.delete(t.id));
+      }
+      const m = body && body.manifest;
+      const wantsPhoto = m && m.background.image === 'user';
+      const sub = !body ? 'Downloading…' : `${m.mode === 'dark' ? 'Dark' : m.mode === 'light' ? 'Light' : 'Light or dark'}${m.author ? ' · by ' + m.author : ''}${wantsPhoto && !body.userImage ? ' · pick a photo' : ''}`;
+      const extra = `<div class="th-acts">${wantsPhoto ? `<button type="button" class="th-act" data-theme-photo="${bmEsc(t.id)}">🖼 ${body.userImage ? 'Change photo' : 'Choose photo'}</button>` : ''}<button type="button" class="th-act" data-theme-remove="${bmEsc(t.id)}" aria-label="Remove the ${bmEsc(t.name)} theme">Remove</button></div>`;
+      const pic = m && (m.preview ? body.assets[m.preview] : m.background.image === 'user' ? body.userImage || (m.background.fallback && body.assets[m.background.fallback]) : m.background.image && body.assets[m.background.image]);
+      cards.push(themeCardHTML(t.id, t.name, t.swatch.length === 4 ? t.swatch : ['#EEF1F7', '#5B5BD6', '#F43F5E', '#FFFFFF'], sub, themeUi.active === t.id, extra, pic));
+    }
+    box.innerHTML = cards.join('');
+    const lock = themeForcedMode();
+    $('themeModeNote').textContent = lock ? `This theme is ${lock}, so the Dark mode switch is set by the theme while it’s in use.` : '';
+  }
+  function initThemes() {
+    $('themeAddBtn').addEventListener('click', () => $('themeFileInput').click());
+    $('themeFileInput').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const { manifest, replaced } = await installThemePack(file);
+        await setActiveTheme(manifest.id, { quiet: true });
+        showToast(`🎨 ${replaced ? 'Updated' : 'Added'} “${manifest.name}” and switched to it`);
+        if (manifest.background.image === 'user' && !(themeBodies.get(manifest.id) || {}).userImage) setTimeout(() => showToast(`🖼 Tap “Choose photo” on ${manifest.name} to set your picture`), 2600);
+      } catch (err) {
+        showToast(`⚠️ ${err.message}`, null, 6000);
+      }
+    });
+    let photoFor = null;
+    $('themePhotoInput').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file || !photoFor) return;
+      try {
+        await setThemePhoto(photoFor, file);
+        showToast('🖼 Photo set');
+      } catch (err) {
+        showToast(`⚠️ ${err.message}`);
+      }
+    });
+    $('themeList').addEventListener('click', async (e) => {
+      const pickBtn = e.target.closest('[data-theme-pick]');
+      if (pickBtn) return setActiveTheme(pickBtn.dataset.themePick);
+      const photo = e.target.closest('[data-theme-photo]');
+      if (photo) {
+        photoFor = photo.dataset.themePhoto;
+        return $('themePhotoInput').click();
+      }
+      const rm = e.target.closest('[data-theme-remove]');
+      if (rm) {
+        const t = themeIndex.list.find((x) => x.id === rm.dataset.themeRemove);
+        if (t && (await confirmDialog({ title: `Remove “${t.name}”?`, message: 'It disappears from all your devices. You can add the pack file again any time.', okLabel: 'Remove' }))) {
+          await removeThemePack(t.id);
+          showToast(`Removed “${t.name}”`);
+        }
+      }
+    });
+    renderThemeList();
   }
 
   // ==================== SECTIONS: tabs, pop-ups, Calendar, Files ====================
@@ -7076,6 +7602,7 @@
     $('settingsSheet').classList.remove('hidden');
     renderShortcutList();
     renderInstructions();
+    renderThemeList();
     if (matchMedia('(max-width: 760px), (hover: none)').matches) $('secHelp').classList.add('sb-open');
   }
   function closeSettings() {
@@ -7102,6 +7629,10 @@
   }
   function initSettings() {
     $('settingsMenuBtn').addEventListener('click', openSettings);
+    $('themesMenuBtn').addEventListener('click', () => {
+      openSettings();
+      $('secThemes').classList.add('sb-open');
+    });
     $('closeSettingsBtn').addEventListener('click', closeSettings);
     $('settingsSheet').addEventListener('click', (e) => {
       if (e.target === $('settingsSheet')) closeSettings();
@@ -7499,6 +8030,7 @@
     await loadBookmarks();
     await loadSettings();
     await loadTemplates();
+    await loadThemes(); // before the first paint, so the board doesn't flash the default look
     purgeExpiredTrash(state);
     await saveIndex();
     await persistNow();
@@ -7516,6 +8048,7 @@
     initBookmarks();
     initNoteBookmarks();
     initSections();
+    initThemes();
     initBoardLayer();
     initShortcuts();
     initSettings();

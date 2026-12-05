@@ -115,6 +115,7 @@
           </div>
           <label class="sb-dark-row flex items-center gap-2 px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer" title="Switch between the light and dark board">🌙 Dark mode<span class="flex-1"></span><span class="sb-switch"><input id="themeToggleBtn" type="checkbox" aria-label="Dark mode" /><span></span></span></label>
           <button id="settingsMenuBtn" class="w-full flex items-center text-left px-4 py-2.5 text-xs font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 cursor-pointer">⚙️ Settings<span class="flex-1"></span><span class="sb-kbd sb-kbd-hint" data-kbd-for="settings"></span></button>
+          <button id="themesMenuBtn" type="button" class="w-full flex items-center text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">🎨 Themes</button>
           <button id="saveTemplateMenuBtn" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">💾 Save Board as Template…</button>
           <div class="my-1 border-t border-slate-200 dark:border-slate-700"></div>
           <button id="installAppBtn" class="hidden w-full text-left px-4 py-2.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">📲 Install as App</button>
@@ -171,7 +172,18 @@
     <div class="sb-sheet">
       <div class="sb-sheet-h"><span class="text-xl">⚙️</span><h2>Settings</h2><button type="button" id="closeSettingsBtn" class="sb-x" aria-label="Close settings">✕</button></div>
       <div class="sb-sheet-b">
-        <div class="sb-sec sb-open sb-desk-only" id="secKeys">
+        <div class="sb-sec sb-open" id="secThemes">
+          <button type="button" class="sb-head"><span class="sb-tt">🎨 Themes<small>Change the whole look like a wallpaper · packs sync to all your devices</small></span><span class="sb-chev">▾</span></button>
+          <div class="sb-body">
+            <div id="themeList" class="th-list" role="list"></div>
+            <p class="sb-note" id="themeModeNote" aria-live="polite"></p>
+            <button type="button" class="sb-btn" id="themeAddBtn">＋ Add theme pack</button>
+            <input type="file" id="themeFileInput" accept=".sbtheme,.zip,.json,application/zip,application/json" class="hidden">
+            <input type="file" id="themePhotoInput" accept="image/*" class="hidden">
+            <div class="sb-note">A theme pack is a <b>.sbtheme</b> file (a zip with <b>theme.json</b> and its pictures). It can change the colours, the board background, how notes and strings look, and the mark for each urgency. Packs can’t run code. Which theme is in use is set on each device.</div>
+          </div>
+        </div>
+        <div class="sb-sec sb-desk-only" id="secKeys">
           <button type="button" class="sb-head"><span class="sb-tt">⌨️ Shortcuts<small>Synced to the desktop app, website and Chrome extension</small></span><span class="sb-chev">▾</span></button>
           <div class="sb-body">
             <div id="shortcutList"></div>
